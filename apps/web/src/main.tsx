@@ -19,7 +19,11 @@ import {
   subscribeOutboxFailures,
   type OutboxFailure,
 } from "./outbox.js";
-import { navVisibleInMode, resolveAppMode } from "./mode.js";
+import {
+  navVisibleInMode,
+  resolveAppMode,
+  type AppMode,
+} from "./mode.js";
 import {
   applyUpdate,
   checkForUpdates,
@@ -1736,11 +1740,13 @@ function BillView({
   venueName,
   tenantName,
   role,
+  appMode,
 }: {
   venueId: string;
   venueName: string;
   tenantName: string;
   role: Role;
+  appMode: AppMode;
 }) {
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [jobs, setJobs] = useState<PrintJobSummary[]>([]);
@@ -2354,22 +2360,26 @@ function BillView({
               ) : null}
             </div>
 
-            <div className="builder-actions">
-              <button
-                className="theme-button"
-                type="button"
-                onClick={() => printReceipt(false)}
-              >
-                Print receipt
-              </button>
-              <button
-                className="btn-primary"
-                type="button"
-                onClick={() => printReceipt(true)}
-              >
-                Print + drawer
-              </button>
-            </div>
+            {appMode === "edge" ? (
+              <div className="builder-actions">
+                <button
+                  className="theme-button"
+                  type="button"
+                  onClick={() => printReceipt(false)}
+                >
+                  Print receipt
+                </button>
+                <button
+                  className="btn-primary"
+                  type="button"
+                  onClick={() => printReceipt(true)}
+                >
+                  Print + drawer
+                </button>
+              </div>
+            ) : (
+              <p className="muted">Printing and cash drawer are disabled in the hosted demo.</p>
+            )}
             {canVoid ? (
               <div className="void-controls">
                 <input
@@ -2388,7 +2398,8 @@ function BillView({
               </div>
             ) : null}
 
-            {jobs.some((job) => job.status === "failed") ? (
+            {appMode === "edge" &&
+            jobs.some((job) => job.status === "failed") ? (
               <div className="print-failures">
                 <span className="eyebrow">Print failures</span>
                 {jobs
@@ -5548,6 +5559,11 @@ function App() {
           </button>
         </div>
       ) : null}
+      {appMode === "hosted" ? (
+        <div className="hosted-banner" role="status">
+          Demo mode · sample data only · no real money, printers or cash drawer.
+        </div>
+      ) : null}
       {updateState.needRefresh ? (
         <div className="sync-error update-banner" role="status">
           <div>
@@ -5634,6 +5650,7 @@ function App() {
             venueName={venueName}
             tenantName={bootstrap?.tenant.name ?? "Hospitality POS"}
             role={role}
+            appMode={appMode}
           />
         ) : view === "KDS" ? (
           <KdsView venueId={venueId} />

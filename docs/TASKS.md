@@ -85,7 +85,8 @@ start; Settings → Danger Zone can restart/shut down the edge.
 - [x] CI runs the Playwright role/settings/shift smoke suite.
 - [ ] Edge one-command launcher (`start.sh`/`start.bat`/`start.ps1`): Docker
       check, `.env` bootstrap, seed, start, print LAN URL + QR.
-- [ ] Hosted-mode demo banner (seeded data, not for real money, no hardware).
+- [x] Hosted-mode demo banner (sample data, not for real money, no hardware);
+      KDS, lifecycle and printer/cash-drawer controls stay hidden in hosted mode.
 - [x] Desktop launchers: Linux `.desktop` (`Terminal=false`), Windows `wscript` + hidden PowerShell, macOS `.app` bundle — no console windows.
 - [x] Shortcut installers create Desktop + app-menu entries on all three OSes.
 - [x] Launcher starts edge or preview, waits for health, opens Chrome/Edge
