@@ -1,0 +1,16 @@
+.git
+.github
+.turbo
+node_modules
+**/node_modules
+**/dist
+**/.turbo
+apps/edge/data
+data
+release
+test-results
+playwright-report
+*.log
+.env
+.env.local
+coverage

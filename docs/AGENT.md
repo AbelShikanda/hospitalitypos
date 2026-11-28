@@ -62,9 +62,10 @@ pnpm typecheck
 pnpm test           # Vitest
 pnpm db:migrate     # run Kysely migrations
 pnpm db:seed        # seed demo tenant/staff/menu/floor
-pnpm docker:edge    # start edge via Docker Compose
+pnpm docker:edge    # build + start the edge image via Docker Compose
+pnpm test:e2e       # Playwright role/settings smoke suite
+pnpm release:build  # hosted zip + edge image tar + checksums
 
-# Planned, not yet implemented: pnpm test:e2e (Playwright)
 ```
 
 ## Working workflow

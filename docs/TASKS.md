@@ -75,10 +75,13 @@ start; Settings → Danger Zone can restart/shut down the edge.
 - [x] `POST /api/system/restart` and `/shutdown`: flush outbox sync, close
       listener, close SQLite; restart reopens the listener; shutdown exits.
       Printers open per job, so there are no persistent printer sockets to close.
-- [ ] Docker restart policy `no` in the edge image/release docs.
+- [x] Docker restart policy `no` in the edge image/release docs.
 - [x] "Server stopped" screen + restart instructions; hide lifecycle in hosted.
-- [ ] CI: publish hosted build to Pages; build edge image; create GitHub Release
-      with hosted zip, edge bundle, checksums, changelog.
+- [ ] CI: publish hosted build to Pages (blocked on the hosted data adapter).
+- [x] CI: build the edge image and create a GitHub Release on `v*` tags with
+      hosted zip, edge image tar, checksums and changelog.
+- [x] Edge container image (`docker/edge/Dockerfile`) starts without Corepack or
+      network access; Compose builds it and keeps data in `edge-data`.
 - [x] CI runs the Playwright role/settings/shift smoke suite.
 - [ ] Edge one-command launcher (`start.sh`/`start.bat`/`start.ps1`): Docker
       check, `.env` bootstrap, seed, start, print LAN URL + QR.

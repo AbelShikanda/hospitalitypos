@@ -1,20 +1,20 @@
 services:
   edge:
-    image: node:24-bookworm-slim
-    working_dir: /app
-    command: sh -c "corepack enable && pnpm --filter @hpos/edge start"
+    build:
+      context: ../..
+      dockerfile: docker/edge/Dockerfile
+    image: hospitality-pos-edge:local
     ports:
-      - "4000:4000"
+      - '4000:4000'
     volumes:
-      - ../..:/app
       - edge-data:/app/apps/edge/data
     environment:
-      CI: "true"
+      CI: 'true'
       NODE_ENV: production
-      PORT: "4000"
-      DATABASE_URL: file:./data/pos.db
+      PORT: '4000'
+      DATABASE_URL: file:/app/apps/edge/data/pos.db
       POS_VERSION: dev
-    restart: "no"
+    restart: 'no'
 
 volumes:
   edge-data:
