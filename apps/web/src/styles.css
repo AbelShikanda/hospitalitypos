@@ -1600,3 +1600,137 @@
   font-size: 13px;
   text-align: center;
 }
+
+.edge-update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 0 20px 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--brand-bright);
+  border-radius: var(--radius-md);
+  background: var(--brand-tint);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.token-value {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.pin-change-card {
+  width: min(460px, 100%);
+  padding: 32px;
+  text-align: left;
+}
+
+.pin-change-fields {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0;
+}
+
+.pin-change-fields label {
+  display: grid;
+  gap: 6px;
+}
+
+.category-admin-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.category-admin-list > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.category-admin-list > div > span {
+  flex: 1;
+}
+
+.menu-item-edit {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.menu-item-edit label {
+  display: grid;
+  gap: 4px;
+}
+
+.room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.room-card {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-elevated);
+}
+
+.room-card--occupied {
+  border-color: var(--brand-bright);
+}
+
+.room-card--cleaning,
+.room-card--maintenance {
+  opacity: 0.82;
+}
+
+.room-card-head,
+.booking-head,
+.room-service-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.room-card-head span {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.room-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.booking-row {
+  display: grid;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.room-service {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-elevated);
+}
+
+.room-service-row > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

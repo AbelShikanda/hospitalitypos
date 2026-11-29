@@ -6,23 +6,105 @@ type Bootstrap = {
   staff: Array<{ id: string; name: string; role: string }>;
 };
 
-async function loginAs(page: Page, role: string, pin = '1234') {
-  const bootstrap = (await (
+const ROLES = [
+  'manager',
+  'cashier',
+  'waiter',
+  'kitchen',
+  'housekeeping',
+] as const;
+
+let adminPin = '1234';
+
+async function bootstrap(page: Page) {
+  return (await (
     await page.request.get('/api/bootstrap')
   ).json()) as Bootstrap;
-  const member = bootstrap.staff.find((entry) => entry.role === role);
-  expect(member, `missing seeded ${role} user`).toBeTruthy();
+}
+
+async function ensureOwner(page: Page) {
+  const initial = await bootstrap(page);
+  const owner = initial.staff.find((entry) => entry.role === 'owner');
+  expect(owner, 'missing default owner').toBeTruthy();
+  let response = await page.request.post('/api/auth/pin', {
+    data: { tenant_id: initial.tenant.id, user_id: owner!.id, pin: adminPin },
+  });
+  if (!response.ok() && adminPin !== '2468') {
+    adminPin = '2468';
+    response = await page.request.post('/api/auth/pin', {
+      data: { tenant_id: initial.tenant.id, user_id: owner!.id, pin: adminPin },
+    });
+  }
+  expect(response.ok()).toBe(true);
+  const session = (await response.json()) as { must_change_pin?: boolean };
+  if (session.must_change_pin) {
+    const changed = await page.request.post('/api/auth/change-pin', {
+      data: { current_pin: adminPin, new_pin: '2468' },
+    });
+    expect(changed.ok()).toBe(true);
+    adminPin = '2468';
+  }
+  return initial.tenant.id;
+}
+
+async function ensureStaff(page: Page) {
+  const tenantId = await ensureOwner(page);
+  const current = await bootstrap(page);
+  for (const role of ROLES) {
+    if (current.staff.some((entry) => entry.role === role)) continue;
+    const response = await page.request.post('/api/staff', {
+      data: { name: `E2E ${role}`, pin: '1234', role },
+    });
+    expect(response.ok(), `could not create ${role}`).toBe(true);
+  }
+  await page.request.post('/api/auth/logout');
+  return tenantId;
+}
+
+async function loginAs(
+  page: Page,
+  role: string,
+  options: { autoShift?: boolean } = {},
+) {
+  if (role === 'owner') {
+    await ensureOwner(page);
+  } else {
+    await ensureStaff(page);
+  }
+  const state = await bootstrap(page);
+  const member = state.staff.find((entry) => entry.role === role);
+  expect(member, `missing ${role} user`).toBeTruthy();
   const response = await page.request.post('/api/auth/pin', {
     data: {
-      tenant_id: bootstrap.tenant.id,
+      tenant_id: state.tenant.id,
       user_id: member!.id,
-      pin,
+      pin: role === 'owner' ? adminPin : '1234',
     },
   });
   expect(response.ok()).toBe(true);
+  if (role !== 'owner' && options.autoShift !== false) {
+    const venueId = state.venues[0]!.id;
+    const active = await page.request.get(
+      `/api/shifts/active?venue_id=${encodeURIComponent(venueId)}`,
+    );
+    if (!(await active.json())) {
+      const clockIn = await page.request.post('/api/shifts/clock-in', {
+        data: { venue_id: venueId },
+      });
+      expect(clockIn.ok()).toBe(true);
+    }
+  }
   await page.goto('/');
-  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
-  return { bootstrap, member: member! };
+  if (role !== 'owner' && options.autoShift === false) {
+    await expect(
+      page.getByRole('heading', { name: 'Start your shift' }),
+    ).toBeVisible();
+  } else {
+    await expect(
+      page.getByRole('navigation', { name: 'Main' }),
+    ).toBeVisible();
+  }
+  return { bootstrap: state, member: member! };
 }
 
 async function navButtons(page: Page) {
@@ -47,13 +129,13 @@ test('owner can add, edit and remove staff from the Staff page', async ({
     page.getByRole('heading', { name: 'Danger zone' }),
   ).toHaveCount(0);
 
-  await page.getByLabel('Name', { exact: true }).fill('E2E Kitchen');
+  await page.getByLabel('Name', { exact: true }).fill('UI Kitchen');
   await page.getByLabel('PIN', { exact: true }).fill('6789');
   await page.getByRole('combobox', { name: 'Role' }).selectOption('kitchen');
   await page.getByRole('button', { name: 'Add staff' }).click();
 
   const rows = page.locator('.staff-admin > div');
-  const row = rows.filter({ hasText: 'E2E Kitchen' });
+  const row = rows.filter({ hasText: 'UI Kitchen' });
   await expect(row).toContainText('Kitchen');
   const index = await row.evaluate((element) =>
     Array.from(element.parentElement!.children).indexOf(element),
@@ -65,7 +147,15 @@ test('owner can add, edit and remove staff from the Staff page', async ({
   await expect(row).toContainText('Housekeeping');
 
   await row.getByRole('button', { name: 'Remove' }).click();
-  await expect(rows.filter({ hasText: 'E2E Kitchen' })).toHaveCount(0);
+  await expect(rows.filter({ hasText: 'UI Kitchen' })).toHaveCount(0);
+});
+
+test('non-owner staff must clock in before using the app', async ({ page }) => {
+  await loginAs(page, 'waiter', { autoShift: false });
+  await page.getByRole('button', { name: 'Clock in and continue' }).click();
+  await expect(
+    page.getByRole('navigation', { name: 'Main' }),
+  ).toBeVisible();
 });
 
 test('role navigation follows kitchen, housekeeping and manager access', async ({
@@ -75,7 +165,7 @@ test('role navigation follows kitchen, housekeeping and manager access', async (
   expect(await navButtons(page)).toEqual(['KDS', 'Shifts']);
 
   await loginAs(page, 'housekeeping');
-  expect(await navButtons(page)).toEqual(['Shifts']);
+  expect(await navButtons(page)).toEqual(['Rooms', 'Shifts']);
 
   await loginAs(page, 'manager');
   const managerNav = await navButtons(page);
@@ -91,13 +181,41 @@ test('role navigation follows kitchen, housekeeping and manager access', async (
 
 test('shift history shows clock-in and clock-out notes', async ({ page }) => {
   await loginAs(page, 'housekeeping');
-  await page.getByLabel('Clock-in note (optional)').fill('Opening rooms');
-  await page.getByRole('button', { name: 'Clock in' }).click();
-  await expect(page.locator('.notice')).toHaveText(/Clocked in/);
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: 'Shifts' })
+    .click();
+  const clockOutButton = page.getByRole('button', { name: 'Clock out' });
+  if (await clockOutButton.isVisible().catch(() => false)) {
+    await clockOutButton.click();
+    await expect(page.locator('.notice')).toHaveText(/Clocked out/);
+  }
+  await expect(
+    page.getByRole('heading', { name: 'Start your shift' }),
+  ).toBeVisible();
+  await page.getByLabel('Note (optional)').fill('Opening rooms');
+  await page.getByRole('button', { name: 'Clock in and continue' }).click();
+  await expect(
+    page.getByRole('navigation', { name: 'Main' }),
+  ).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: 'Shifts' })
+    .click();
 
   await page.getByLabel('Clock-out note (optional)').fill('Rooms finished');
   await page.getByRole('button', { name: 'Clock out' }).click();
-  await expect(page.locator('.notice')).toHaveText(/Clocked out/);
+  await expect(
+    page.getByRole('heading', { name: 'Start your shift' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Clock in and continue' }).click();
+  await expect(
+    page.getByRole('navigation', { name: 'Main' }),
+  ).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: 'Shifts' })
+    .click();
 
   await expect(page.getByText('In note: Opening rooms')).toBeVisible();
   await expect(page.getByText('Out note: Rooms finished')).toBeVisible();
@@ -109,7 +227,7 @@ test('owner settings load areas and accept tables', async ({ page }) => {
     .getByRole('navigation', { name: 'Main' })
     .getByRole('button', { name: 'Settings' })
     .click();
-  await expect(page.getByText(/schema 17/)).toBeVisible();
+  await expect(page.getByText(/schema 21/)).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Danger zone' }),
   ).toBeVisible();

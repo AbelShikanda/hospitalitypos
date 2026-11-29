@@ -17,5 +17,9 @@ describe('app mode', () => {
     expect(navVisibleInMode('KDS', 'edge')).toBe(true);
     expect(navVisibleInMode('KDS', 'hosted')).toBe(false);
     expect(navVisibleInMode('Tables', 'hosted')).toBe(true);
+    expect(navVisibleInMode('Menu', 'hosted')).toBe(true);
+    expect(navVisibleInMode('Rooms', 'hosted')).toBe(false);
+    expect(navVisibleInMode('Stock', 'hosted')).toBe(false);
+    expect(navVisibleInMode('Reports', 'hosted')).toBe(false);
   });
 });

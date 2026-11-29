@@ -1,3 +1,5 @@
+import { apiFetch } from "./api.js";
+
 export interface OutboxItem {
   id: string;
   url: string;
@@ -106,7 +108,7 @@ async function runFlush(): Promise<void> {
 
     let response: Response;
     try {
-      response = await fetch(item.url, {
+      response = await apiFetch(item.url, {
         method: item.method,
         credentials: "same-origin",
         headers: { "content-type": "application/json" },

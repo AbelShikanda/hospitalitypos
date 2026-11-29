@@ -8,6 +8,9 @@ export function resolveAppMode(
   return buildMode === 'hosted' ? 'hosted' : 'edge';
 }
 
+const HOSTED_NAV = new Set(['Tables', 'Orders', 'Bill', 'Menu']);
+
 export function navVisibleInMode(item: string, mode: AppMode): boolean {
-  return mode === 'edge' || item !== 'KDS';
+  if (mode === 'hosted') return HOSTED_NAV.has(item);
+  return true;
 }
