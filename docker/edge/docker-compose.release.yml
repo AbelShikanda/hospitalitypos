@@ -1,0 +1,17 @@
+services:
+  edge:
+    image: hospitality-pos-edge:local
+    ports:
+      - '4000:4000'
+    volumes:
+      - ${POS_DATA_DIR:-../../edge-data}:/app/apps/edge/data
+    environment:
+      CI: 'true'
+      NODE_ENV: production
+      PORT: '4000'
+      DATABASE_URL: file:/app/apps/edge/data/pos.db
+      POS_VERSION: ${POS_VERSION:-release}
+      POS_UPDATE_REPO: ${POS_UPDATE_REPO:-AbelShikanda/hospitalitypos}
+    restart: 'no'
+
+volumes: {}

@@ -64,7 +64,15 @@ if (Test-Healthy) {
 }
 
 $compose = Join-Path $root "docker\edge\docker-compose.yml"
+$releaseCompose = Join-Path $root "docker\edge\docker-compose.release.yml"
+if (Test-Path $releaseCompose) { $compose = $releaseCompose }
 if ((Test-Path $compose) -and (Get-Command docker -ErrorAction SilentlyContinue)) {
+  if (($compose -eq $releaseCompose) -and -not (docker image inspect hospitality-pos-edge:local 2>$null)) {
+    Get-ChildItem (Join-Path $root "hospitality-pos-edge-*.tar.gz") -ErrorAction SilentlyContinue | ForEach-Object {
+      Write-Log "Loading edge image from $($_.FullName)"
+      & docker load -i $_.FullName 2>&1 | Out-File -Append -FilePath $log
+    }
+  }
   Write-Log "Starting edge via docker compose"
   & docker compose -f $compose up -d 2>&1 | Out-File -Append -FilePath $log
   if (Wait-Healthy 90) { Open-App; exit 0 }

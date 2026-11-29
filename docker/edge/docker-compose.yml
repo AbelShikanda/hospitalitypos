@@ -13,7 +13,7 @@ services:
       NODE_ENV: production
       PORT: '4000'
       DATABASE_URL: file:/app/apps/edge/data/pos.db
-      POS_VERSION: dev
+      POS_VERSION: ${POS_VERSION:-dev}
     restart: 'no'
 
 volumes:

@@ -22,6 +22,10 @@ URL="http://${HOST}:${PORT}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hospitality-pos"
 LOG="$STATE_DIR/launcher.log"
 PID_FILE="$STATE_DIR/preview.pid"
+COMPOSE_FILE="$ROOT/docker/edge/docker-compose.yml"
+if [[ -f "$ROOT/docker/edge/docker-compose.release.yml" ]]; then
+  COMPOSE_FILE="$ROOT/docker/edge/docker-compose.release.yml"
+fi
 mkdir -p "$STATE_DIR"
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*" >>"$LOG"; }
@@ -107,8 +111,8 @@ case "${1:-}" in
     if command -v fuser >/dev/null 2>&1; then
       fuser -k "${PORT}/tcp" >/dev/null 2>&1 || true
     fi
-    if [[ -f "$ROOT/docker/edge/docker-compose.yml" ]] && command -v docker >/dev/null 2>&1; then
-      (cd "$ROOT" && docker compose -f docker/edge/docker-compose.yml stop >>"$LOG" 2>&1) || true
+    if [[ -f "$COMPOSE_FILE" ]] && command -v docker >/dev/null 2>&1; then
+      (cd "$ROOT" && docker compose -f "$COMPOSE_FILE" stop >>"$LOG" 2>&1) || true
     fi
     notify "Hospitality POS stopped."
     exit 0
@@ -143,9 +147,18 @@ if [[ -f "$ROOT/apps/edge/package.json" ]] && command -v pnpm >/dev/null 2>&1; t
 fi
 
 # 2) Docker Compose fallback for release bundles.
-if [[ -f "$ROOT/docker/edge/docker-compose.yml" ]] && command -v docker >/dev/null 2>&1; then
+if [[ -f "$COMPOSE_FILE" ]] && command -v docker >/dev/null 2>&1; then
+  if [[ "$COMPOSE_FILE" == *docker-compose.release.yml ]] &&
+    ! docker image inspect hospitality-pos-edge:local >/dev/null 2>&1; then
+    for archive in "$ROOT"/hospitality-pos-edge-*.tar.gz; do
+      if [[ -f "$archive" ]]; then
+        log "Loading edge image from $archive"
+        docker load -i "$archive" >>"$LOG" 2>&1 || true
+      fi
+    done
+  fi
   log "Starting edge via docker compose"
-  if ! (cd "$ROOT" && docker compose -f docker/edge/docker-compose.yml up -d >>"$LOG" 2>&1); then
+  if ! (cd "$ROOT" && docker compose -f "$COMPOSE_FILE" up -d >>"$LOG" 2>&1); then
     notify "Failed to start the edge server. See $LOG"
     exit 1
   fi
