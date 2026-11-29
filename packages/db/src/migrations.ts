@@ -1067,6 +1067,258 @@ const systemEvents: Migration = {
   },
 };
 
+const forcedPinChange: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema
+      .alterTable("users")
+      .addColumn("must_change_pin", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .execute();
+  },
+
+  async down(db: Kysely<any>) {
+    await db.schema.alterTable("users").dropColumn("must_change_pin").execute();
+  },
+};
+
+const roomsAndBookings: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema
+      .createTable("room_types")
+      .ifNotExists()
+      .addColumn("id", "char(26)", (column) => column.primaryKey().notNull())
+      .addColumn("tenant_id", "char(26)", (column) => column.notNull())
+      .addColumn("venue_id", "char(26)", (column) => column.notNull())
+      .addColumn("name", "varchar(120)", (column) => column.notNull())
+      .addColumn("description", "text")
+      .addColumn("base_rate_minor", "integer", (column) => column.notNull())
+      .addColumn("capacity", "integer", (column) =>
+        column.notNull().defaultTo(1),
+      )
+      .addColumn("beds", "varchar(120)", (column) => column.notNull())
+      .addColumn("has_kitchen", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .addColumn("has_bathroom", "integer", (column) =>
+        column.notNull().defaultTo(1),
+      )
+      .addColumn("has_wifi", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .addColumn("has_tv", "integer", (column) => column.notNull().defaultTo(0))
+      .addColumn("created_at", "timestamp", (column) => column.notNull())
+      .execute();
+
+    await db.schema
+      .createTable("rooms")
+      .ifNotExists()
+      .addColumn("id", "char(26)", (column) => column.primaryKey().notNull())
+      .addColumn("tenant_id", "char(26)", (column) => column.notNull())
+      .addColumn("venue_id", "char(26)", (column) => column.notNull())
+      .addColumn("room_type_id", "char(26)", (column) => column.notNull())
+      .addColumn("number", "varchar(40)", (column) => column.notNull())
+      .addColumn("floor", "varchar(40)")
+      .addColumn("status", "varchar(20)", (column) =>
+        column.notNull().defaultTo("available"),
+      )
+      .addColumn("notes", "text")
+      .addColumn("created_at", "timestamp", (column) => column.notNull())
+      .addColumn("updated_at", "timestamp", (column) => column.notNull())
+      .execute();
+
+    await db.schema
+      .createTable("bookings")
+      .ifNotExists()
+      .addColumn("id", "char(26)", (column) => column.primaryKey().notNull())
+      .addColumn("tenant_id", "char(26)", (column) => column.notNull())
+      .addColumn("venue_id", "char(26)", (column) => column.notNull())
+      .addColumn("room_id", "char(26)", (column) => column.notNull())
+      .addColumn("guest_name", "varchar(120)", (column) => column.notNull())
+      .addColumn("guest_phone", "varchar(40)")
+      .addColumn("guest_email", "varchar(160)")
+      .addColumn("check_in_date", "varchar(10)", (column) => column.notNull())
+      .addColumn("check_out_date", "varchar(10)", (column) => column.notNull())
+      .addColumn("status", "varchar(20)", (column) =>
+        column.notNull().defaultTo("booked"),
+      )
+      .addColumn("rate_minor", "integer", (column) => column.notNull())
+      .addColumn("deposit_minor", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .addColumn("notes", "text")
+      .addColumn("source", "varchar(20)", (column) =>
+        column.notNull().defaultTo("manual"),
+      )
+      .addColumn("created_by", "char(26)")
+      .addColumn("checked_in_at", "timestamp")
+      .addColumn("checked_out_at", "timestamp")
+      .addColumn("created_at", "timestamp", (column) => column.notNull())
+      .addColumn("updated_at", "timestamp", (column) => column.notNull())
+      .execute();
+
+    await db.schema
+      .createTable("booking_payments")
+      .ifNotExists()
+      .addColumn("id", "char(26)", (column) => column.primaryKey().notNull())
+      .addColumn("tenant_id", "char(26)", (column) => column.notNull())
+      .addColumn("venue_id", "char(26)", (column) => column.notNull())
+      .addColumn("booking_id", "char(26)", (column) => column.notNull())
+      .addColumn("method", "varchar(20)", (column) => column.notNull())
+      .addColumn("amount_minor", "integer", (column) => column.notNull())
+      .addColumn("reference", "varchar(120)")
+      .addColumn("created_by", "char(26)")
+      .addColumn("created_at", "timestamp", (column) => column.notNull())
+      .execute();
+
+    await db.schema
+      .alterTable("orders")
+      .addColumn("booking_id", "char(26)")
+      .execute();
+
+    await db.schema
+      .createIndex("rooms_tenant_venue_number_uidx")
+      .ifNotExists()
+      .on("rooms")
+      .columns(["tenant_id", "venue_id", "number"])
+      .unique()
+      .execute();
+    await db.schema
+      .createIndex("bookings_tenant_venue_status_idx")
+      .ifNotExists()
+      .on("bookings")
+      .columns(["tenant_id", "venue_id", "status"])
+      .execute();
+    await db.schema
+      .createIndex("bookings_tenant_room_dates_idx")
+      .ifNotExists()
+      .on("bookings")
+      .columns(["tenant_id", "room_id", "check_in_date", "check_out_date"])
+      .execute();
+    await db.schema
+      .createIndex("booking_payments_tenant_booking_idx")
+      .ifNotExists()
+      .on("booking_payments")
+      .columns(["tenant_id", "booking_id"])
+      .execute();
+  },
+
+  async down(db: Kysely<any>) {
+    await db.schema.alterTable("orders").dropColumn("booking_id").execute();
+    await db.schema.dropTable("booking_payments").ifExists().execute();
+    await db.schema.dropTable("bookings").ifExists().execute();
+    await db.schema.dropTable("rooms").ifExists().execute();
+    await db.schema.dropTable("room_types").ifExists().execute();
+  },
+};
+
+const bookingChannels: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema
+      .createTable("booking_channels")
+      .ifNotExists()
+      .addColumn("id", "char(26)", (column) => column.primaryKey().notNull())
+      .addColumn("tenant_id", "char(26)", (column) => column.notNull())
+      .addColumn("venue_id", "char(26)", (column) => column.notNull())
+      .addColumn("name", "varchar(120)", (column) => column.notNull())
+      .addColumn("token_hash", "varchar(64)", (column) => column.notNull())
+      .addColumn("is_active", "integer", (column) =>
+        column.notNull().defaultTo(1),
+      )
+      .addColumn("last_used_at", "timestamp")
+      .addColumn("created_at", "timestamp", (column) => column.notNull())
+      .addColumn("updated_at", "timestamp", (column) => column.notNull())
+      .execute();
+
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("channel_id", "char(26)")
+      .execute();
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("external_ref", "varchar(120)")
+      .execute();
+
+    await db.schema
+      .createIndex("booking_channels_token_hash_uidx")
+      .ifNotExists()
+      .on("booking_channels")
+      .columns(["token_hash"])
+      .unique()
+      .execute();
+    await db.schema
+      .createIndex("booking_channels_tenant_venue_idx")
+      .ifNotExists()
+      .on("booking_channels")
+      .columns(["tenant_id", "venue_id"])
+      .execute();
+    await db.schema
+      .createIndex("bookings_tenant_channel_external_uidx")
+      .ifNotExists()
+      .on("bookings")
+      .columns(["tenant_id", "channel_id", "external_ref"])
+      .unique()
+      .execute();
+  },
+
+  async down(db: Kysely<any>) {
+    await db.schema
+      .dropIndex("bookings_tenant_channel_external_uidx")
+      .ifExists()
+      .execute();
+    await db.schema
+      .dropIndex("booking_channels_tenant_venue_idx")
+      .ifExists()
+      .execute();
+    await db.schema
+      .dropIndex("booking_channels_token_hash_uidx")
+      .ifExists()
+      .execute();
+    await db.schema.alterTable("bookings").dropColumn("external_ref").execute();
+    await db.schema.alterTable("bookings").dropColumn("channel_id").execute();
+    await db.schema.dropTable("booking_channels").ifExists().execute();
+  },
+};
+
+
+const updateSettings: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema
+      .alterTable("venue_settings")
+      .addColumn("update_auto", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .addColumn("update_window_start", "varchar(5)", (column) =>
+        column.notNull().defaultTo("02:00"),
+      )
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .addColumn("update_window_end", "varchar(5)", (column) =>
+        column.notNull().defaultTo("05:00"),
+      )
+      .execute();
+  },
+
+  async down(db: Kysely<any>) {
+    await db.schema
+      .alterTable("venue_settings")
+      .dropColumn("update_window_end")
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .dropColumn("update_window_start")
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .dropColumn("update_auto")
+      .execute();
+  },
+};
+
 const migrations: Record<string, Migration> = {
   "001_initial": initial,
   "002_sessions": sessions,
@@ -1085,6 +1337,10 @@ const migrations: Record<string, Migration> = {
   "015_venue_settings_feedback": venueSettingsAndFeedback,
   "016_housekeeping_and_tips": housekeepingAndTips,
   "017_system_events": systemEvents,
+  "018_forced_pin_change": forcedPinChange,
+  "019_rooms_and_bookings": roomsAndBookings,
+  "020_booking_channels": bookingChannels,
+  "021_update_settings": updateSettings,
 };
 
 export const migrationProvider: MigrationProvider = {

@@ -10,6 +10,9 @@ export interface VenueSettings {
   tip_enabled: boolean;
   tip_threshold_minor: number;
   tip_percent: number;
+  update_auto: boolean;
+  update_window_start: string;
+  update_window_end: string;
 }
 
 export async function getVenueSettings(
@@ -29,6 +32,9 @@ export async function getVenueSettings(
     tip_enabled: row ? row.tip_enabled === 1 : false,
     tip_threshold_minor: row?.tip_threshold_minor ?? 0,
     tip_percent: row?.tip_percent ?? 0,
+    update_auto: row ? row.update_auto === 1 : false,
+    update_window_start: row?.update_window_start ?? "02:00",
+    update_window_end: row?.update_window_end ?? "05:00",
   };
 }
 
@@ -81,6 +87,11 @@ export function registerSettingsRoutes(app: Hono<AppEnv>, db: Db) {
           parsed.data.tip_percent === undefined
             ? current.tip_percent
             : Math.round(parsed.data.tip_percent),
+        update_auto: parsed.data.update_auto ?? current.update_auto,
+        update_window_start:
+          parsed.data.update_window_start ?? current.update_window_start,
+        update_window_end:
+          parsed.data.update_window_end ?? current.update_window_end,
       };
       const now = new Date().toISOString();
       await db
@@ -93,6 +104,9 @@ export function registerSettingsRoutes(app: Hono<AppEnv>, db: Db) {
           tip_enabled: next.tip_enabled ? 1 : 0,
           tip_threshold_minor: next.tip_threshold_minor,
           tip_percent: next.tip_percent,
+          update_auto: next.update_auto ? 1 : 0,
+          update_window_start: next.update_window_start,
+          update_window_end: next.update_window_end,
           created_at: now,
           updated_at: now,
         })
@@ -102,6 +116,9 @@ export function registerSettingsRoutes(app: Hono<AppEnv>, db: Db) {
             tip_enabled: next.tip_enabled ? 1 : 0,
             tip_threshold_minor: next.tip_threshold_minor,
             tip_percent: next.tip_percent,
+            update_auto: next.update_auto ? 1 : 0,
+            update_window_start: next.update_window_start,
+            update_window_end: next.update_window_end,
             updated_at: now,
           }),
         )

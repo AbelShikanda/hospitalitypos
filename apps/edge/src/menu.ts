@@ -1,6 +1,7 @@
 import {
   createMenuCategorySchema,
   createMenuItemSchema,
+  updateMenuCategorySchema,
   updateMenuItemSchema,
 } from "@hpos/contracts";
 import type { Db } from "@hpos/db";
@@ -179,6 +180,78 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
   );
 
   app.patch(
+    "/api/menu/categories/:id",
+    requireAuth(db),
+    requireRole("owner"),
+    async (context) => {
+      const body = await context.req.json().catch(() => null);
+      const parsed = updateMenuCategorySchema.safeParse(body);
+      if (!parsed.success) {
+        return context.json({ error: "invalid_input" }, 400);
+      }
+      const auth = context.get("auth");
+      const category = await db
+        .selectFrom("menu_categories")
+        .select("id")
+        .where("id", "=", context.req.param("id"))
+        .where("tenant_id", "=", auth.tenantId)
+        .executeTakeFirst();
+      if (!category) return context.json({ error: "category_not_found" }, 404);
+
+      await db
+        .updateTable("menu_categories")
+        .set({
+          ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+          ...(parsed.data.sort_order !== undefined
+            ? { sort_order: parsed.data.sort_order }
+            : {}),
+        })
+        .where("id", "=", category.id)
+        .where("tenant_id", "=", auth.tenantId)
+        .execute();
+
+      const updated = await db
+        .selectFrom("menu_categories")
+        .selectAll()
+        .where("id", "=", category.id)
+        .where("tenant_id", "=", auth.tenantId)
+        .executeTakeFirstOrThrow();
+      return context.json(updated);
+    },
+  );
+
+  app.delete(
+    "/api/menu/categories/:id",
+    requireAuth(db),
+    requireRole("owner"),
+    async (context) => {
+      const auth = context.get("auth");
+      const category = await db
+        .selectFrom("menu_categories")
+        .select("id")
+        .where("id", "=", context.req.param("id"))
+        .where("tenant_id", "=", auth.tenantId)
+        .executeTakeFirst();
+      if (!category) return context.json({ error: "category_not_found" }, 404);
+
+      const item = await db
+        .selectFrom("menu_items")
+        .select("id")
+        .where("tenant_id", "=", auth.tenantId)
+        .where("category_id", "=", category.id)
+        .executeTakeFirst();
+      if (item) return context.json({ error: "category_not_empty" }, 409);
+
+      await db
+        .deleteFrom("menu_categories")
+        .where("id", "=", category.id)
+        .where("tenant_id", "=", auth.tenantId)
+        .execute();
+      return context.json({ deleted: true });
+    },
+  );
+
+  app.patch(
     "/api/menu/items/:id",
     requireAuth(db),
     requireRole("owner"),
@@ -197,6 +270,18 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
         .executeTakeFirst();
       if (!item) return context.json({ error: "item_not_found" }, 404);
 
+      if (parsed.data.category_id) {
+        const category = await db
+          .selectFrom("menu_categories")
+          .select("id")
+          .where("id", "=", parsed.data.category_id)
+          .where("tenant_id", "=", auth.tenantId)
+          .executeTakeFirst();
+        if (!category) {
+          return context.json({ error: "category_not_found" }, 404);
+        }
+      }
+
       if (parsed.data.station_id) {
         const station = await db
           .selectFrom("stations")
@@ -210,6 +295,9 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
       await db
         .updateTable("menu_items")
         .set({
+          ...(parsed.data.category_id !== undefined
+            ? { category_id: parsed.data.category_id }
+            : {}),
           ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
           ...(parsed.data.description !== undefined
             ? { description: parsed.data.description }
@@ -244,6 +332,41 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
     },
   );
 
+  app.delete(
+    "/api/menu/items/:id",
+    requireAuth(db),
+    requireRole("owner"),
+    async (context) => {
+      const auth = context.get("auth");
+      const item = await db
+        .selectFrom("menu_items")
+        .select("id")
+        .where("id", "=", context.req.param("id"))
+        .where("tenant_id", "=", auth.tenantId)
+        .executeTakeFirst();
+      if (!item) return context.json({ error: "item_not_found" }, 404);
+
+      await db.transaction().execute(async (trx) => {
+        await trx
+          .deleteFrom("menu_item_modifier_groups")
+          .where("tenant_id", "=", auth.tenantId)
+          .where("item_id", "=", item.id)
+          .execute();
+        await trx
+          .deleteFrom("venue_prices")
+          .where("tenant_id", "=", auth.tenantId)
+          .where("item_id", "=", item.id)
+          .execute();
+        await trx
+          .deleteFrom("menu_items")
+          .where("id", "=", item.id)
+          .where("tenant_id", "=", auth.tenantId)
+          .execute();
+      });
+      return context.json({ deleted: true });
+    },
+  );
+
   app.post(
     "/api/menu/items",
     requireAuth(db),
@@ -264,6 +387,16 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
         .executeTakeFirst();
 
       if (!category) return context.json({ error: "category_not_found" }, 404);
+
+      if (parsed.data.station_id) {
+        const station = await db
+          .selectFrom("stations")
+          .select("id")
+          .where("id", "=", parsed.data.station_id)
+          .where("tenant_id", "=", auth.tenantId)
+          .executeTakeFirst();
+        if (!station) return context.json({ error: "station_not_found" }, 404);
+      }
 
       const item = {
         id: newId(),

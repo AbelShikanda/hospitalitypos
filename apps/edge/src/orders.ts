@@ -18,6 +18,7 @@ import {
   type OrderState,
 } from "@hpos/domain";
 import type { Hono } from "hono";
+import { kitchenTicketPayload } from "./kitchen-ticket.js";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
 import { publishEvent } from "./events.js";
@@ -83,6 +84,73 @@ export async function loadOrder(db: Db, tenantId: string, orderId: string) {
         })),
     })),
   };
+}
+
+async function queueStationPrintJobs(
+  db: Db,
+  tenantId: string,
+  order: {
+    id: string;
+    venue_id: string;
+    number: string;
+    notes: string | null;
+  },
+  items: Array<{
+    id: string;
+    station_id: string | null;
+    name: string;
+    quantity: number;
+    course: string;
+    notes: string | null;
+    modifiers: Array<{ name: string }>;
+  }>,
+  eventId: string,
+  now: string,
+): Promise<void> {
+  const stationItems = new Map<string, typeof items>();
+  for (const item of items) {
+    if (!item.station_id) continue;
+    const list = stationItems.get(item.station_id) ?? [];
+    list.push(item);
+    stationItems.set(item.station_id, list);
+  }
+  if (!stationItems.size) return;
+
+  const stations = await db
+    .selectFrom("stations")
+    .select(["id", "name"])
+    .where("tenant_id", "=", tenantId)
+    .where("id", "in", [...stationItems.keys()])
+    .execute();
+  const stationById = new Map(stations.map((station) => [station.id, station]));
+
+  for (const [stationId, stationItemsForStation] of stationItems) {
+    const station = stationById.get(stationId);
+    if (!station) continue;
+    await db
+      .insertInto("print_jobs")
+      .values({
+        id: newId(),
+        tenant_id: tenantId,
+        venue_id: order.venue_id,
+        order_id: order.id,
+        type: "kitchen",
+        payload: JSON.stringify(
+          kitchenTicketPayload(order, station.name, stationItemsForStation),
+        ),
+        status: "queued",
+        attempts: 0,
+        error: null,
+        idempotency_key: `send:${eventId}:${station.id}`,
+        created_at: now,
+        updated_at: now,
+      })
+      .execute();
+  }
+
+  void import("./print.js").then(({ processPrintJobs }) =>
+    processPrintJobs(db),
+  );
 }
 
 function emitOrderEvent(
@@ -357,6 +425,30 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
       }
     }
 
+    let booking = null;
+    if (input.booking_id) {
+      booking = await db
+        .selectFrom("bookings")
+        .innerJoin("rooms", "rooms.id", "bookings.room_id")
+        .select([
+          "bookings.id",
+          "bookings.venue_id",
+          "bookings.status",
+          "rooms.number as room_number",
+        ])
+        .where("bookings.id", "=", input.booking_id)
+        .where("bookings.tenant_id", "=", auth.tenantId)
+        .where("bookings.venue_id", "=", venue.id)
+        .executeTakeFirst();
+      if (!booking) return context.json({ error: "booking_not_found" }, 404);
+      if (booking.status !== "checked_in") {
+        return context.json({ error: "booking_not_checked_in" }, 409);
+      }
+      if (input.table_id) {
+        return context.json({ error: "booking_table_conflict" }, 400);
+      }
+    }
+
     let table = null;
     if (input.table_id) {
       table = await db
@@ -383,6 +475,27 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
       return context.json({ error: priced.error }, 400);
     }
     const { lines } = priced;
+
+    if (booking) {
+      const stationIds = [
+        ...new Set(
+          lines.flatMap((line) =>
+            line.item.station_id ? [line.item.station_id] : [],
+          ),
+        ),
+      ];
+      const stationRows = stationIds.length
+        ? await db
+            .selectFrom("stations")
+            .select(["id", "type"])
+            .where("tenant_id", "=", auth.tenantId)
+            .where("id", "in", stationIds)
+            .execute()
+        : [];
+      if (stationRows.some((station) => station.type === "bar")) {
+        return context.json({ error: "bar_items_require_payment" }, 400);
+      }
+    }
 
     const totals = orderTotals(
       lines.map((line) => ({
@@ -411,6 +524,7 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
 
     const now = new Date().toISOString();
     const number = `#${String(Number(countRow?.count ?? 0) + 1).padStart(4, "0")}`;
+    const sendEventId = newId();
 
     const { itemRows, modifierRows, itemIds } = buildItemRows(
       auth.tenantId,
@@ -428,6 +542,7 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
             tenant_id: auth.tenantId,
             venue_id: venue.id,
             table_id: table?.id ?? null,
+            booking_id: booking?.id ?? null,
             number,
             status: "open",
             subtotal_minor: totals.subtotalMinor,
@@ -475,6 +590,7 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
             type: "opened",
             data: JSON.stringify({
               table_id: table?.id ?? null,
+              booking_id: booking?.id ?? null,
               item_count: input.items.length,
             }),
             idempotency_key: null,
@@ -508,7 +624,7 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
             await trx
               .insertInto("order_events")
               .values({
-                id: newId(),
+                id: sendEventId,
                 tenant_id: auth.tenantId,
                 order_id: orderId,
                 type: "sent",
@@ -554,6 +670,16 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
     }
 
     const result = await loadOrder(db, auth.tenantId, orderId);
+    if (result && input.send) {
+      await queueStationPrintJobs(
+        db,
+        auth.tenantId,
+        result,
+        result.items.filter((item) => item.status === "sent"),
+        sendEventId,
+        now,
+      );
+    }
     if (result) {
       emitOrderEvent("order_created", result);
       await recordOutbox(db, {
@@ -640,6 +766,20 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
       lines,
       now,
     );
+    const existingSendIds = order.items
+      .filter(
+        (item) =>
+          item.status === "pending" &&
+          (!input.course || item.course === input.course),
+      )
+      .map((item) => item.id);
+    const newSendIds = lines.flatMap((line, index) =>
+      !input.course || line.item.course === input.course
+        ? [itemIds[index]!]
+        : [],
+    );
+    const sendIds = [...existingSendIds, ...newSendIds];
+    const sendEventId = newId();
 
     try {
       await db.transaction().execute(async (trx) => {
@@ -695,20 +835,6 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
           .execute();
 
         if (input.send) {
-          const existingSendIds = order.items
-            .filter(
-              (item) =>
-                item.status === "pending" &&
-                (!input.course || item.course === input.course),
-            )
-            .map((item) => item.id);
-          const newSendIds = lines.flatMap((line, index) =>
-            !input.course || line.item.course === input.course
-              ? [itemIds[index]!]
-              : [],
-          );
-          const sendIds = [...existingSendIds, ...newSendIds];
-
           if (sendIds.length) {
             await trx
               .updateTable("orders")
@@ -730,7 +856,7 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
             await trx
               .insertInto("order_events")
               .values({
-                id: newId(),
+                id: sendEventId,
                 tenant_id: auth.tenantId,
                 order_id: order.id,
                 type: "sent",
@@ -767,6 +893,16 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
     }
 
     const result = await loadOrder(db, auth.tenantId, order.id);
+    if (result && input.send && sendIds.length) {
+      await queueStationPrintJobs(
+        db,
+        auth.tenantId,
+        result,
+        result.items.filter((item) => sendIds.includes(item.id)),
+        sendEventId,
+        now,
+      );
+    }
     if (result) {
       emitOrderEvent("items_added", result);
       await recordOutbox(db, {
@@ -858,6 +994,23 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
     }
 
     const pendingIds = pendingItems.map((item) => item.id);
+    const stationItems = new Map<string, typeof pendingItems>();
+    for (const item of pendingItems) {
+      if (!item.station_id) continue;
+      const list = stationItems.get(item.station_id) ?? [];
+      list.push(item);
+      stationItems.set(item.station_id, list);
+    }
+    const stations = stationItems.size
+      ? await db
+          .selectFrom("stations")
+          .select(["id", "name"])
+          .where("tenant_id", "=", auth.tenantId)
+          .where("id", "in", [...stationItems.keys()])
+          .execute()
+      : [];
+    const stationById = new Map(stations.map((station) => [station.id, station]));
+    const eventId = newId();
     const now = new Date().toISOString();
     await db.transaction().execute(async (trx) => {
       await trx
@@ -880,7 +1033,7 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
       await trx
         .insertInto("order_events")
         .values({
-          id: newId(),
+          id: eventId,
           tenant_id: auth.tenantId,
           order_id: order.id,
           type: "sent",
@@ -888,13 +1041,44 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
             from: order.status,
             course: course ?? null,
             item_count: pendingItems.length,
+            stations: [...stationItems.keys()],
           }),
           idempotency_key: null,
           actor_user_id: auth.userId,
           created_at: now,
         })
         .execute();
+
+      for (const [stationId, items] of stationItems) {
+        const station = stationById.get(stationId);
+        if (!station) continue;
+        await trx
+          .insertInto("print_jobs")
+          .values({
+            id: newId(),
+            tenant_id: auth.tenantId,
+            venue_id: order.venue_id,
+            order_id: order.id,
+            type: "kitchen",
+            payload: JSON.stringify(
+              kitchenTicketPayload(order, station.name, items),
+            ),
+            status: "queued",
+            attempts: 0,
+            error: null,
+            idempotency_key: `send:${eventId}:${station.id}`,
+            created_at: now,
+            updated_at: now,
+          })
+          .execute();
+      }
     });
+
+    if (stationItems.size) {
+      void import("./print.js").then(({ processPrintJobs }) =>
+        processPrintJobs(db),
+      );
+    }
 
     const result = await loadOrder(db, auth.tenantId, order.id);
     if (result) {

@@ -23,6 +23,9 @@ export interface VenueSettingsTable {
   tip_enabled: number;
   tip_threshold_minor: number;
   tip_percent: number;
+  update_auto: number;
+  update_window_start: string;
+  update_window_end: string;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -46,6 +49,7 @@ export interface UsersTable {
   name: string;
   pin_hash: string;
   is_active: number;
+  must_change_pin: number;
   created_at: Timestamp;
 }
 
@@ -170,6 +174,7 @@ export interface OrdersTable {
   discount_minor: number;
   discount_reason: string | null;
   idempotency_key: string | null;
+  booking_id: string | null;
   opened_by: string | null;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -429,6 +434,83 @@ export interface SystemEventsTable {
   created_at: Timestamp;
 }
 
+export interface RoomTypesTable {
+  id: string;
+  tenant_id: string;
+  venue_id: string;
+  name: string;
+  description: string | null;
+  base_rate_minor: number;
+  capacity: number;
+  beds: string;
+  has_kitchen: number;
+  has_bathroom: number;
+  has_wifi: number;
+  has_tv: number;
+  created_at: Timestamp;
+}
+
+export interface RoomsTable {
+  id: string;
+  tenant_id: string;
+  venue_id: string;
+  room_type_id: string;
+  number: string;
+  floor: string | null;
+  status: string;
+  notes: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface BookingsTable {
+  id: string;
+  tenant_id: string;
+  venue_id: string;
+  room_id: string;
+  channel_id: string | null;
+  external_ref: string | null;
+  guest_name: string;
+  guest_phone: string | null;
+  guest_email: string | null;
+  check_in_date: string;
+  check_out_date: string;
+  status: string;
+  rate_minor: number;
+  deposit_minor: number;
+  notes: string | null;
+  source: string;
+  created_by: string | null;
+  checked_in_at: Timestamp | null;
+  checked_out_at: Timestamp | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface BookingChannelsTable {
+  id: string;
+  tenant_id: string;
+  venue_id: string;
+  name: string;
+  token_hash: string;
+  is_active: number;
+  last_used_at: Timestamp | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface BookingPaymentsTable {
+  id: string;
+  tenant_id: string;
+  venue_id: string;
+  booking_id: string;
+  method: string;
+  amount_minor: number;
+  reference: string | null;
+  created_by: string | null;
+  created_at: Timestamp;
+}
+
 export interface Database {
   tenants: TenantsTable;
   stations: StationsTable;
@@ -468,4 +550,9 @@ export interface Database {
   subscriptions: SubscriptionsTable;
   cloud_backups: CloudBackupsTable;
   system_events: SystemEventsTable;
+  room_types: RoomTypesTable;
+  rooms: RoomsTable;
+  bookings: BookingsTable;
+  booking_payments: BookingPaymentsTable;
+  booking_channels: BookingChannelsTable;
 }

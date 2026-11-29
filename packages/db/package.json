@@ -10,7 +10,8 @@
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "migrate": "tsx src/cli.ts migrate",
-    "seed": "tsx src/cli.ts seed"
+    "seed": "tsx src/cli.ts seed",
+    "seed:samples": "tsx src/cli.ts samples"
   },
   "dependencies": {
     "@hpos/auth": "workspace:*",

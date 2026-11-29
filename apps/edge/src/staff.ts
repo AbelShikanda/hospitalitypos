@@ -74,6 +74,7 @@ export function registerStaffRoutes(app: Hono<AppEnv>, db: Db) {
             name: parsed.data.name,
             pin_hash: hashPin(parsed.data.pin),
             is_active: 1,
+            must_change_pin: 0,
             created_at: now,
           })
           .execute();

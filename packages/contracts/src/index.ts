@@ -106,12 +106,19 @@ export const createVenueSchema = z.object({
   name: z.string().min(1).max(120),
 });
 
+const updateTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use 24-hour HH:MM");
+
 export const updateVenueSettingsSchema = z.object({
   venue_id: ulid,
   stock_enabled: z.boolean().optional(),
   tip_enabled: z.boolean().optional(),
   tip_threshold_minor: z.number().int().nonnegative().optional(),
   tip_percent: z.number().min(0).max(100).optional(),
+  update_auto: z.boolean().optional(),
+  update_window_start: updateTimeSchema.optional(),
+  update_window_end: updateTimeSchema.optional(),
 });
 
 export const venueSettingsSchema = z.object({
@@ -120,6 +127,9 @@ export const venueSettingsSchema = z.object({
   tip_enabled: z.boolean(),
   tip_threshold_minor: z.number().int().nonnegative(),
   tip_percent: z.number().int().min(0).max(100),
+  update_auto: z.boolean(),
+  update_window_start: z.string(),
+  update_window_end: z.string(),
 });
 
 export const feedbackCategorySchema = z.enum([
@@ -364,6 +374,11 @@ export const pinLoginSchema = z.object({
   device_id: z.string().min(1).max(128).optional(),
 });
 
+export const changePinSchema = z.object({
+  current_pin: z.string().regex(/^\d{4,8}$/),
+  new_pin: z.string().regex(/^\d{4,8}$/),
+});
+
 export const staffMemberSchema = z.object({
   id: ulid,
   name: z.string().min(1),
@@ -383,6 +398,7 @@ export const sessionSchema = z.object({
   user_id: ulid,
   name: z.string().min(1),
   role: roleSchema,
+  must_change_pin: z.boolean().default(false),
   expires_at: z.string(),
 });
 
@@ -467,6 +483,7 @@ export const createMenuItemSchema = z.object({
 });
 
 export const updateMenuItemSchema = z.object({
+  category_id: ulid.optional(),
   name: z.string().min(1).max(120).optional(),
   description: z.string().max(500).nullable().optional(),
   price_minor: z.number().int().positive().optional(),
@@ -479,6 +496,11 @@ export const updateMenuItemSchema = z.object({
 export const createMenuCategorySchema = z.object({
   name: z.string().min(1).max(120),
   sort_order: z.number().int().nonnegative().default(0),
+});
+
+export const updateMenuCategorySchema = z.object({
+  name: z.string().min(1).max(120).optional(),
+  sort_order: z.number().int().nonnegative().optional(),
 });
 
 export const updateTableSchema = z.object({
@@ -510,10 +532,111 @@ export const createOrderItemSchema = z.object({
   modifier_ids: z.array(ulid).max(20).optional(),
 });
 
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const roomStatusSchema = z.enum([
+  "available",
+  "occupied",
+  "cleaning",
+  "maintenance",
+]);
+
+export const createRoomTypeSchema = z.object({
+  venue_id: ulid,
+  name: z.string().min(1).max(120),
+  description: z.string().max(500).optional(),
+  base_rate_minor: z.number().int().nonnegative(),
+  capacity: z.number().int().min(1).max(20).default(1),
+  beds: z.string().min(1).max(120).default("1 bed"),
+  has_kitchen: z.boolean().default(false),
+  has_bathroom: z.boolean().default(true),
+  has_wifi: z.boolean().default(false),
+  has_tv: z.boolean().default(false),
+});
+
+export const updateRoomTypeSchema = createRoomTypeSchema
+  .omit({ venue_id: true })
+  .partial();
+
+export const createRoomSchema = z.object({
+  venue_id: ulid,
+  room_type_id: ulid,
+  number: z.string().min(1).max(40),
+  floor: z.string().max(40).optional(),
+  notes: z.string().max(500).optional(),
+});
+
+export const updateRoomSchema = z.object({
+  room_type_id: ulid.optional(),
+  number: z.string().min(1).max(40).optional(),
+  floor: z.string().max(40).nullable().optional(),
+  status: roomStatusSchema.optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+export const createBookingSchema = z.object({
+  venue_id: ulid,
+  room_id: ulid,
+  guest_name: z.string().min(1).max(120),
+  guest_phone: z.string().max(40).optional(),
+  guest_email: z.string().email().max(160).optional(),
+  check_in_date: isoDate,
+  check_out_date: isoDate,
+  rate_minor: z.number().int().nonnegative(),
+  deposit_minor: z.number().int().nonnegative().default(0),
+  notes: z.string().max(500).optional(),
+});
+
+export const updateBookingSchema = z.object({
+  guest_name: z.string().min(1).max(120).optional(),
+  guest_phone: z.string().max(40).nullable().optional(),
+  guest_email: z.string().email().max(160).nullable().optional(),
+  check_in_date: isoDate.optional(),
+  check_out_date: isoDate.optional(),
+  rate_minor: z.number().int().nonnegative().optional(),
+  deposit_minor: z.number().int().nonnegative().optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+export const bookingPaymentSchema = z.object({
+  method: paymentMethodSchema,
+  amount_minor: z.number().int().positive(),
+  reference: z.string().max(120).optional(),
+});
+
+export const createBookingChannelSchema = z.object({
+  venue_id: ulid,
+  name: z.string().min(1).max(120),
+});
+
+export const updateBookingChannelSchema = z.object({
+  name: z.string().min(1).max(120).optional(),
+  is_active: z.boolean().optional(),
+});
+
+export const externalBookingSchema = z
+  .object({
+    external_ref: z.string().min(1).max(120),
+    guest_name: z.string().min(1).max(120),
+    guest_phone: z.string().max(40).optional(),
+    guest_email: z.string().email().max(160).optional(),
+    check_in_date: isoDate,
+    check_out_date: isoDate,
+    room_id: ulid.optional(),
+    room_type_id: ulid.optional(),
+    rate_minor: z.number().int().nonnegative().optional(),
+    deposit_minor: z.number().int().nonnegative().default(0),
+    notes: z.string().max(500).optional(),
+  })
+  .refine((value) => Boolean(value.room_id || value.room_type_id), {
+    message: "room_or_room_type_required",
+    path: ["room_id"],
+  });
+
 export const createOrderSchema = z.object({
   id: ulid.optional(),
   venue_id: ulid,
   table_id: ulid.optional(),
+  booking_id: ulid.optional(),
   notes: z.string().max(500).optional(),
   idempotency_key: z.string().min(8).max(128).optional(),
   send: z.boolean().default(false),
@@ -595,6 +718,7 @@ export const orderSchema = z.object({
   tenant_id: ulid,
   venue_id: ulid,
   table_id: ulid.nullable(),
+  booking_id: ulid.nullable().optional(),
   number: z.string().min(1),
   status: orderStatusSchema,
   subtotal_minor: z.number().int().nonnegative(),
@@ -624,6 +748,7 @@ export type Tenant = z.infer<typeof tenantSchema>;
 export type Venue = z.infer<typeof venueSchema>;
 export type Role = z.infer<typeof roleSchema>;
 export type PinLogin = z.infer<typeof pinLoginSchema>;
+export type ChangePin = z.infer<typeof changePinSchema>;
 export type StaffMember = z.infer<typeof staffMemberSchema>;
 export type CreateStaff = z.infer<typeof createStaffSchema>;
 export type UpdateStaff = z.infer<typeof updateStaffSchema>;
@@ -640,6 +765,7 @@ export type Floor = z.infer<typeof floorSchema>;
 export type CreateMenuItem = z.infer<typeof createMenuItemSchema>;
 export type UpdateMenuItem = z.infer<typeof updateMenuItemSchema>;
 export type CreateMenuCategory = z.infer<typeof createMenuCategorySchema>;
+export type UpdateMenuCategory = z.infer<typeof updateMenuCategorySchema>;
 export type UpdateTable = z.infer<typeof updateTableSchema>;
 export type CreateArea = z.infer<typeof createAreaSchema>;
 export type UpdateOrderNotes = z.infer<typeof updateOrderNotesSchema>;
@@ -650,6 +776,16 @@ export type Feedback = z.infer<typeof feedbackSchema>;
 export type CreateTable = z.infer<typeof createTableSchema>;
 export type CreateOrderItem = z.infer<typeof createOrderItemSchema>;
 export type CreateOrder = z.infer<typeof createOrderSchema>;
+export type CreateRoomType = z.infer<typeof createRoomTypeSchema>;
+export type UpdateRoomType = z.infer<typeof updateRoomTypeSchema>;
+export type CreateRoom = z.infer<typeof createRoomSchema>;
+export type UpdateRoom = z.infer<typeof updateRoomSchema>;
+export type CreateBooking = z.infer<typeof createBookingSchema>;
+export type UpdateBooking = z.infer<typeof updateBookingSchema>;
+export type BookingPayment = z.infer<typeof bookingPaymentSchema>;
+export type CreateBookingChannel = z.infer<typeof createBookingChannelSchema>;
+export type UpdateBookingChannel = z.infer<typeof updateBookingChannelSchema>;
+export type ExternalBooking = z.infer<typeof externalBookingSchema>;
 export type AddOrderItems = z.infer<typeof addOrderItemsSchema>;
 export type SendOrder = z.infer<typeof sendOrderSchema>;
 export type MoveOrder = z.infer<typeof moveOrderSchema>;

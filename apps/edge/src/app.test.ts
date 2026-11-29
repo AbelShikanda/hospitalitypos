@@ -1,8 +1,15 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { hashPin } from "@hpos/auth";
 import { createDb, migrate, type Db } from "@hpos/db";
 import { newId } from "@hpos/domain";
 import { describe, expect, it } from "vitest";
 import { createEdgeApp, type EdgeAppOptions } from "./app.js";
+import { isWithinWindow, UpdateService } from "./updates.js";
 
 async function makeDb(): Promise<Db> {
   const db = createDb({ dialect: "sqlite", url: ":memory:" });
@@ -14,6 +21,7 @@ interface Fixture {
   tenantId: string;
   userId: string;
   venueId: string;
+  role: string;
 }
 
 async function addTenant(
@@ -48,6 +56,7 @@ async function addTenant(
       name: `${name} User`,
       pin_hash: hashPin(pin),
       is_active: 1,
+      must_change_pin: 0,
       created_at: now,
     })
     .execute();
@@ -62,7 +71,7 @@ async function addTenant(
     })
     .execute();
 
-  return { tenantId, userId, venueId };
+  return { tenantId, userId, venueId, role };
 }
 
 interface MenuFixture {
@@ -222,6 +231,7 @@ async function login(
   app: ReturnType<typeof appFor>,
   fixture: Fixture,
   pin = "1234",
+  options: { autoShift?: boolean } = {},
 ) {
   const response = await app.request("/api/auth/pin", {
     method: "POST",
@@ -235,7 +245,20 @@ async function login(
 
   const setCookie = response.headers.get("set-cookie") ?? "";
   const match = setCookie.match(/hpos_session=([^;]+)/);
-  return { response, cookie: match ? `hpos_session=${match[1]}` : "" };
+  const cookie = match ? `hpos_session=${match[1]}` : "";
+  if (
+    response.ok &&
+    cookie &&
+    fixture.role !== "owner" &&
+    options.autoShift !== false
+  ) {
+    await app.request("/api/shifts/clock-in", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ venue_id: fixture.venueId }),
+    });
+  }
+  return { response, cookie };
 }
 
 describe("edge app auth and tenant isolation", () => {
@@ -1406,7 +1429,7 @@ describe("menu, floor and orders", () => {
     const fixture = await addTenant(db, "Alpha", "manager");
     const menu = await addMenu(db, fixture);
     const app = appFor(db);
-    const { cookie } = await login(app, fixture);
+    const { cookie } = await login(app, fixture, "1234", { autoShift: false });
 
     const clockIn = await app.request("/api/shifts/clock-in", {
       method: "POST",
@@ -1474,6 +1497,17 @@ describe("menu, floor and orders", () => {
     expect(report.sales.orders).toBe(1);
     expect(report.cash.expected_minor).toBe(1000);
     expect(report.cash.variance_minor).toBe(10000);
+
+    const history = await app.request(
+      `/api/shifts?venue_id=${fixture.venueId}`,
+      { headers: { cookie } },
+    );
+    await expect(history.json()).resolves.toEqual([
+      expect.objectContaining({
+        user_name: "Alpha User",
+        user_role: "manager",
+      }),
+    ]);
 
     const csv = await app.request(`/api/shifts/${shift.id}/export`, {
       headers: { cookie },
@@ -2004,6 +2038,7 @@ describe("menu, floor and orders", () => {
 
     const managerLogin = await login(app, {
       ...fixture,
+      role: "manager",
       userId: manager.id,
     }, "2222");
     expect(managerLogin.response.status).toBe(200);
@@ -2050,7 +2085,7 @@ describe("menu, floor and orders", () => {
     };
     expect(body.staff.some((member) => member.id === waiter.id)).toBe(false);
 
-    const waiterLogin = await login(app, { ...fixture, userId: waiter.id }, "3333");
+    const waiterLogin = await login(app, { ...fixture, userId: waiter.id, role: "waiter" }, "3333");
     expect(waiterLogin.response.status).toBe(401);
   });
 
@@ -2081,12 +2116,12 @@ describe("menu, floor and orders", () => {
     const kitchen = await addRole("kitchen", "5555");
     const housekeepingLogin = await login(
       app,
-      { ...fixture, userId: housekeeping.id },
+      { ...fixture, userId: housekeeping.id, role: "housekeeping" },
       "4444",
     );
     const kitchenLogin = await login(
       app,
-      { ...fixture, userId: kitchen.id },
+      { ...fixture, userId: kitchen.id, role: "kitchen" },
       "5555",
     );
 
@@ -2162,8 +2197,9 @@ describe("menu, floor and orders", () => {
     const cashier = (await cashierResponse.json()) as { id: string };
     const cashierLogin = await login(
       app,
-      { ...fixture, userId: cashier.id },
+      { ...fixture, userId: cashier.id, role: "cashier" },
       "3333",
+      { autoShift: false },
     );
     const clockIn = await app.request("/api/shifts/clock-in", {
       method: "POST",
@@ -2239,7 +2275,7 @@ describe("menu, floor and orders", () => {
     const db = await makeDb();
     const fixture = await addTenant(db, "Alpha", "housekeeping");
     const app = appFor(db);
-    const { cookie } = await login(app, fixture);
+    const { cookie } = await login(app, fixture, "1234", { autoShift: false });
 
     const clockIn = await app.request("/api/shifts/clock-in", {
       method: "POST",
@@ -2306,8 +2342,8 @@ describe("menu, floor and orders", () => {
     });
     const second = (await secondResponse.json()) as { id: string };
 
-    const firstLogin = await login(app, { ...fixture, userId: first.id }, "3333");
-    const secondLogin = await login(app, { ...fixture, userId: second.id }, "4444");
+    const firstLogin = await login(app, { ...fixture, userId: first.id, role: "waiter" }, "3333");
+    const secondLogin = await login(app, { ...fixture, userId: second.id, role: "waiter" }, "4444");
 
     const created = await app.request("/api/orders", {
       method: "POST",
@@ -2396,7 +2432,7 @@ describe("menu, floor and orders", () => {
     const manager = (await managerResponse.json()) as { id: string };
     const managerLogin = await login(
       app,
-      { ...fixture, userId: manager.id },
+      { ...fixture, userId: manager.id, role: "manager" },
       "2222",
     );
 
@@ -2556,7 +2592,12 @@ describe("menu, floor and orders", () => {
     });
     expect(reset.status).toBe(200);
 
-    const waiterLogin = await login(app, { ...fixture, userId: waiter.id }, "7777");
+    const waiterLogin = await login(
+      app,
+      { ...fixture, userId: waiter.id, role: "waiter" },
+      "7777",
+      { autoShift: false },
+    );
     const clockIn = await app.request("/api/shifts/clock-in", {
       method: "POST",
       headers: {
@@ -2627,5 +2668,664 @@ describe("menu, floor and orders", () => {
 
     const blocked = await login(app, fixture);
     expect(blocked.response.status).toBe(429);
+  });
+  it("forces the initial owner to change the default PIN", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Alpha");
+    await db
+      .updateTable("users")
+      .set({ must_change_pin: 1 })
+      .where("id", "=", fixture.userId)
+      .execute();
+    const app = appFor(db);
+
+    const first = await login(app, fixture);
+    expect(first.response.status).toBe(200);
+    await expect(first.response.json()).resolves.toMatchObject({
+      must_change_pin: true,
+    });
+
+    const blocked = await app.request(
+      `/api/menu?venue_id=${fixture.venueId}`,
+      { headers: { cookie: first.cookie } },
+    );
+    expect(blocked.status).toBe(403);
+    await expect(blocked.json()).resolves.toMatchObject({
+      error: "pin_change_required",
+    });
+
+    const changed = await app.request("/api/auth/change-pin", {
+      method: "POST",
+      headers: {
+        cookie: first.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ current_pin: "1234", new_pin: "5678" }),
+    });
+    expect(changed.status).toBe(200);
+
+    const session = await app.request("/api/auth/session", {
+      headers: { cookie: first.cookie },
+    });
+    await expect(session.json()).resolves.toMatchObject({
+      must_change_pin: false,
+    });
+
+    expect((await login(app, fixture)).response.status).toBe(401);
+    expect((await login(app, fixture, "5678")).response.status).toBe(200);
+  });
+
+  it("lets owners edit and delete menu categories and items", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Alpha");
+    const menu = await addMenu(db, fixture);
+    const app = appFor(db);
+    const owner = await login(app, fixture);
+
+    const category = await app.request("/api/menu/categories", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ name: "Drinks" }),
+    });
+    expect(category.status).toBe(201);
+    const createdCategory = (await category.json()) as { id: string };
+
+    const renamed = await app.request(
+      `/api/menu/categories/${createdCategory.id}`,
+      {
+        method: "PATCH",
+        headers: {
+          cookie: owner.cookie,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ name: "Cold drinks" }),
+      },
+    );
+    expect(renamed.status).toBe(200);
+    await expect(renamed.json()).resolves.toMatchObject({ name: "Cold drinks" });
+
+    const blocked = await app.request(
+      `/api/menu/categories/${menu.categoryId}`,
+      { method: "DELETE", headers: { cookie: owner.cookie } },
+    );
+    expect(blocked.status).toBe(409);
+
+    const updated = await app.request(`/api/menu/items/${menu.itemId}`, {
+      method: "PATCH",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ name: "Nyama Choma Special", price_minor: 99000 }),
+    });
+    expect(updated.status).toBe(200);
+    await expect(updated.json()).resolves.toMatchObject({
+      name: "Nyama Choma Special",
+      price_minor: 99000,
+    });
+
+    const deletedItem = await app.request(`/api/menu/items/${menu.itemId}`, {
+      method: "DELETE",
+      headers: { cookie: owner.cookie },
+    });
+    expect(deletedItem.status).toBe(200);
+
+    const deletedCategory = await app.request(
+      `/api/menu/categories/${createdCategory.id}`,
+      { method: "DELETE", headers: { cookie: owner.cookie } },
+    );
+    expect(deletedCategory.status).toBe(200);
+  });
+
+  it("runs rooms, bookings and room-service folios", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Alpha");
+    const menu = await addMenu(db, fixture);
+    const app = appFor(db);
+    const owner = await login(app, fixture);
+    const now = new Date().toISOString();
+    const kitchenStationId = newId();
+    const barStationId = newId();
+    await db
+      .insertInto("stations")
+      .values([
+        {
+          id: kitchenStationId,
+          tenant_id: fixture.tenantId,
+          venue_id: fixture.venueId,
+          name: "Kitchen",
+          type: "kitchen",
+          created_at: now,
+        },
+        {
+          id: barStationId,
+          tenant_id: fixture.tenantId,
+          venue_id: fixture.venueId,
+          name: "Bar",
+          type: "bar",
+          created_at: now,
+        },
+      ])
+      .execute();
+    await db
+      .updateTable("menu_items")
+      .set({ station_id: kitchenStationId })
+      .where("id", "in", [menu.itemId, menu.starterItemId])
+      .execute();
+
+    const typeResponse = await app.request("/api/room-types", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        name: "Ensuite",
+        base_rate_minor: 500000,
+        capacity: 2,
+        beds: "1 queen",
+        has_bathroom: true,
+        has_wifi: true,
+      }),
+    });
+    expect(typeResponse.status).toBe(201);
+    const roomType = (await typeResponse.json()) as { id: string };
+
+    const roomResponse = await app.request("/api/rooms", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        room_type_id: roomType.id,
+        number: "101",
+      }),
+    });
+    expect(roomResponse.status).toBe(201);
+    const room = (await roomResponse.json()) as { id: string };
+
+    const bookingResponse = await app.request("/api/bookings", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        room_id: room.id,
+        guest_name: "Ada Guest",
+        check_in_date: "2026-01-01",
+        check_out_date: "2026-01-03",
+        rate_minor: 500000,
+        deposit_minor: 100000,
+      }),
+    });
+    expect(bookingResponse.status).toBe(201);
+    const booking = (await bookingResponse.json()) as {
+      id: string;
+      total_minor: number;
+      balance_minor: number;
+    };
+    expect(booking.total_minor).toBe(1000000);
+    expect(booking.balance_minor).toBe(900000);
+
+    const checkedIn = await app.request(
+      `/api/bookings/${booking.id}/check-in`,
+      { method: "POST", headers: { cookie: owner.cookie } },
+    );
+    expect(checkedIn.status).toBe(200);
+
+    const roomOrder = await app.request("/api/orders", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        booking_id: booking.id,
+        send: true,
+        items: [{ item_id: menu.starterItemId, quantity: 1 }],
+      }),
+    });
+    expect(roomOrder.status).toBe(201);
+    await expect(roomOrder.json()).resolves.toMatchObject({
+      booking_id: booking.id,
+      status: "sent",
+    });
+    const printJobs = await db
+      .selectFrom("print_jobs")
+      .select("type")
+      .where("tenant_id", "=", fixture.tenantId)
+      .execute();
+    expect(printJobs).toHaveLength(1);
+    expect(printJobs[0]?.type).toBe("kitchen");
+
+    const barItem = newId();
+    await db
+      .insertInto("menu_items")
+      .values({
+        id: barItem,
+        tenant_id: fixture.tenantId,
+        category_id: menu.categoryId,
+        name: "Soda",
+        description: null,
+        price_minor: 15000,
+        tax_rate: 16,
+        course: "drink",
+        station_id: barStationId,
+        is_available: 1,
+        sort_order: 2,
+        created_at: now,
+      })
+      .execute();
+    const barOrder = await app.request("/api/orders", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        booking_id: booking.id,
+        items: [{ item_id: barItem, quantity: 1 }],
+      }),
+    });
+    expect(barOrder.status).toBe(400);
+    await expect(barOrder.json()).resolves.toMatchObject({
+      error: "bar_items_require_payment",
+    });
+
+    const folio = await app.request(
+      `/api/bookings?venue_id=${fixture.venueId}`,
+      { headers: { cookie: owner.cookie } },
+    );
+    const rows = (await folio.json()) as Array<{
+      id: string;
+      balance_minor: number;
+      charges_minor: number;
+    }>;
+    const current = rows.find((row) => row.id === booking.id)!;
+    expect(current.charges_minor).toBe(25000);
+    expect(current.balance_minor).toBe(925000);
+
+    const payment = await app.request(
+      `/api/bookings/${booking.id}/payments`,
+      {
+        method: "POST",
+        headers: {
+          cookie: owner.cookie,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          method: "cash",
+          amount_minor: current.balance_minor,
+        }),
+      },
+    );
+    expect(payment.status).toBe(201);
+
+    const checkedOut = await app.request(
+      `/api/bookings/${booking.id}/check-out`,
+      { method: "POST", headers: { cookie: owner.cookie } },
+    );
+    expect(checkedOut.status).toBe(200);
+    await expect(checkedOut.json()).resolves.toMatchObject({
+      status: "checked_out",
+      room_status: "cleaning",
+    });
+  });
+
+  it("issues channel tokens and serves idempotent external bookings", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Alpha");
+    const app = appFor(db);
+    const owner = await login(app, fixture);
+
+    const typeResponse = await app.request("/api/room-types", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        name: "Standard",
+        base_rate_minor: 750000,
+        capacity: 2,
+        beds: "1 queen",
+      }),
+    });
+    const roomType = (await typeResponse.json()) as { id: string };
+    for (const number of ["101", "102"]) {
+      const roomResponse = await app.request("/api/rooms", {
+        method: "POST",
+        headers: {
+          cookie: owner.cookie,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          venue_id: fixture.venueId,
+          room_type_id: roomType.id,
+          number,
+        }),
+      });
+      expect(roomResponse.status).toBe(201);
+    }
+
+    const channelResponse = await app.request("/api/booking-channels", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ venue_id: fixture.venueId, name: "Website" }),
+    });
+    expect(channelResponse.status).toBe(201);
+    const channel = (await channelResponse.json()) as {
+      id: string;
+      token: string;
+    };
+    expect(channel.token.startsWith("hpos_bk_")).toBe(true);
+
+    const listed = await app.request(
+      `/api/booking-channels?venue_id=${fixture.venueId}`,
+      { headers: { cookie: owner.cookie } },
+    );
+    const channels = (await listed.json()) as Array<Record<string, unknown>>;
+    expect(channels).toHaveLength(1);
+    expect(channels[0]).not.toHaveProperty("token");
+    expect(channels[0]).not.toHaveProperty("token_hash");
+
+    const authHeaders = {
+      authorization: `Bearer ${channel.token}`,
+      "content-type": "application/json",
+    };
+    const availability = await app.request(
+      `/api/external/availability?check_in_date=2026-02-01&check_out_date=2026-02-03&room_type_id=${roomType.id}`,
+      { headers: { authorization: `Bearer ${channel.token}` } },
+    );
+    expect(availability.status).toBe(200);
+    await expect(availability.json()).resolves.toHaveLength(2);
+
+    const body = {
+      external_ref: "OTA-1001",
+      guest_name: "External Guest",
+      check_in_date: "2026-02-01",
+      check_out_date: "2026-02-03",
+      room_type_id: roomType.id,
+      deposit_minor: 100000,
+    };
+    const created = await app.request("/api/external/bookings", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify(body),
+    });
+    expect(created.status).toBe(201);
+    const booking = (await created.json()) as {
+      id: string;
+      room_id: string;
+      room_number: string;
+      status: string;
+      source: string;
+      total_minor: number;
+      balance_minor: number;
+    };
+    expect(booking).toMatchObject({
+      room_number: "101",
+      status: "booked",
+      source: "api",
+      total_minor: 1500000,
+      balance_minor: 1400000,
+    });
+
+    const repeated = await app.request("/api/external/bookings", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify(body),
+    });
+    expect(repeated.status).toBe(200);
+    await expect(repeated.json()).resolves.toMatchObject({
+      id: booking.id,
+      external_ref: "OTA-1001",
+    });
+
+    const conflict = await app.request("/api/external/bookings", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        ...body,
+        external_ref: "OTA-1002",
+        room_id: booking.room_id,
+      }),
+    });
+    expect(conflict.status).toBe(409);
+    await expect(conflict.json()).resolves.toMatchObject({
+      error: "room_booked",
+    });
+
+    const fetched = await app.request("/api/external/bookings/OTA-1001", {
+      headers: { authorization: `Bearer ${channel.token}` },
+    });
+    expect(fetched.status).toBe(200);
+    await expect(fetched.json()).resolves.toMatchObject({
+      external_ref: "OTA-1001",
+    });
+
+    const cancelled = await app.request(
+      "/api/external/bookings/OTA-1001/cancel",
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${channel.token}` },
+      },
+    );
+    expect(cancelled.status).toBe(200);
+    await expect(cancelled.json()).resolves.toMatchObject({
+      status: "cancelled",
+    });
+    const again = await app.request(
+      "/api/external/bookings/OTA-1001/cancel",
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${channel.token}` },
+      },
+    );
+    expect(again.status).toBe(200);
+
+    const revoked = await app.request(`/api/booking-channels/${channel.id}`, {
+      method: "PATCH",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ is_active: false }),
+    });
+    expect(revoked.status).toBe(200);
+    const unauthorized = await app.request("/api/external/bookings", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify(body),
+    });
+    expect(unauthorized.status).toBe(401);
+  });
+
+  it("requires non-owner staff to clock in before using the app", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Alpha");
+    const app = appFor(db);
+    const { cookie } = await login(app, fixture);
+    const created = await app.request("/api/staff", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Shift Waiter", pin: "3333", role: "waiter" }),
+    });
+    const waiter = (await created.json()) as { id: string };
+    const waiterLogin = await login(
+      app,
+      { ...fixture, userId: waiter.id, role: "waiter" },
+      "3333",
+      { autoShift: false },
+    );
+
+    const blocked = await app.request(
+      `/api/menu?venue_id=${fixture.venueId}`,
+      { headers: { cookie: waiterLogin.cookie } },
+    );
+    expect(blocked.status).toBe(403);
+    await expect(blocked.json()).resolves.toMatchObject({
+      error: "shift_required",
+    });
+
+    const clockIn = await app.request("/api/shifts/clock-in", {
+      method: "POST",
+      headers: {
+        cookie: waiterLogin.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ venue_id: fixture.venueId }),
+    });
+    expect(clockIn.status).toBe(201);
+
+    const allowed = await app.request(
+      `/api/menu?venue_id=${fixture.venueId}`,
+      { headers: { cookie: waiterLogin.cookie } },
+    );
+    expect(allowed.status).toBe(200);
+
+    const ownerMenu = await app.request(
+      `/api/menu?venue_id=${fixture.venueId}`,
+      { headers: { cookie } },
+    );
+    expect(ownerMenu.status).toBe(200);
+  });
+
+});
+
+describe("edge updates", () => {
+  it("checks, stages and verifies a release archive", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Updates");
+    const dir = await mkdtemp(join(tmpdir(), "hpos-updates-"));
+    const archive = Buffer.from("fake edge image archive");
+    const assetName = "hospitality-pos-edge-1.1.0.tar.gz";
+    const checksum = createHash("sha256").update(archive).digest("hex");
+    const server = createServer((request, response) => {
+      if (request.url === "/release") {
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify({
+            tag_name: "v1.1.0",
+            name: "v1.1.0",
+            body: "Edge update",
+            published_at: "2026-11-29T00:00:00Z",
+            assets: [
+              {
+                name: assetName,
+                browser_download_url: `http://127.0.0.1:${port}/${assetName}`,
+              },
+              {
+                name: "SHA256SUMS",
+                browser_download_url: `http://127.0.0.1:${port}/SHA256SUMS`,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      if (request.url === "/SHA256SUMS") {
+        response.end(`${checksum}  ${assetName}\n`);
+        return;
+      }
+      if (request.url === `/${assetName}`) {
+        response.end(archive);
+        return;
+      }
+      response.statusCode = 404;
+      response.end();
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const updates = new UpdateService({
+      currentVersion: "1.0.0",
+      feedUrl: `http://127.0.0.1:${port}/release`,
+      updateDir: dir,
+    });
+    const app = appFor(db, { updates });
+
+    try {
+      const { cookie } = await login(app, fixture);
+      const initial = await app.request(
+        `/api/updates?venue_id=${fixture.venueId}`,
+        { headers: { cookie } },
+      );
+      expect(initial.status).toBe(200);
+      await expect(initial.json()).resolves.toMatchObject({
+        current_version: "1.0.0",
+        available: false,
+        staged: null,
+        update_auto: false,
+        window_start: "02:00",
+        window_end: "05:00",
+      });
+
+      const checked = await app.request(
+        `/api/updates/check?venue_id=${fixture.venueId}`,
+        { method: "POST", headers: { cookie } },
+      );
+      expect(checked.status).toBe(200);
+      await expect(checked.json()).resolves.toMatchObject({
+        available: true,
+        latest: { version: "1.1.0", asset_name: assetName },
+      });
+
+      const staged = await app.request(
+        `/api/updates/stage?venue_id=${fixture.venueId}`,
+        { method: "POST", headers: { cookie } },
+      );
+      expect(staged.status).toBe(200);
+      const stagedBody = (await staged.json()) as {
+        staged: { version: string; sha256: string; archive_path: string };
+      };
+      expect(stagedBody.staged).toMatchObject({
+        version: "1.1.0",
+        sha256: checksum,
+      });
+      await expect(
+        readFile(stagedBody.staged.archive_path),
+      ).resolves.toEqual(archive);
+      await expect(
+        readFile(join(dir, "pending.json"), "utf8"),
+      ).resolves.toContain('"version": "1.1.0"');
+
+      const events = await db
+        .selectFrom("system_events")
+        .select(["action", "details"])
+        .where("tenant_id", "=", fixture.tenantId)
+        .execute();
+      expect(events.map((event) => event.action)).toContain("update_staged");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles update windows that cross midnight", () => {
+    expect(
+      isWithinWindow(new Date("2026-11-29T23:30:00"), "22:00", "02:00"),
+    ).toBe(true);
+    expect(
+      isWithinWindow(new Date("2026-11-29T03:00:00"), "22:00", "02:00"),
+    ).toBe(false);
+    expect(
+      isWithinWindow(new Date("2026-11-29T04:00:00"), "02:00", "05:00"),
+    ).toBe(true);
   });
 });

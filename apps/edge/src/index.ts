@@ -4,6 +4,7 @@ import { createEdgeApp } from "./app.js";
 import { processStkTimeouts } from "./payments.js";
 import { processPrintJobs } from "./print.js";
 import { runEdgeSync } from "./sync.js";
+import { UpdateService } from "./updates.js";
 
 const port = Number(process.env.PORT || 4000);
 const version = process.env.POS_VERSION || "0.0.0-dev";
@@ -19,9 +20,12 @@ await seed(db);
 let server: ReturnType<typeof serve> | null = null;
 let restarting = false;
 
+const updates = new UpdateService({ currentVersion: version });
+
 const app = createEdgeApp({
   db,
   version,
+  updates,
   lifecycle: {
     restart: async () => {
       if (restarting) return;
@@ -85,7 +89,7 @@ async function drain() {
       tenantId: tenant.id,
       venueId: venue.id,
       version,
-      schemaVersion: 17,
+      schemaVersion: 21,
     }).catch(() => undefined);
   }
   await closeServer();
@@ -101,7 +105,7 @@ if (syncUrl && syncToken && tenant && venue) {
       tenantId: tenant.id,
       venueId: venue.id,
       version,
-      schemaVersion: 17,
+      schemaVersion: 21,
     }).catch(() => undefined);
   }, 30000).unref();
 }
@@ -110,3 +114,10 @@ setInterval(() => {
   void processPrintJobs(db);
   void processStkTimeouts(db);
 }, 10000).unref();
+
+if (tenant && venue) {
+  const checkAutoUpdate = () =>
+    updates.autoStage(db, tenant.id, venue.id).catch(() => undefined);
+  setTimeout(() => void checkAutoUpdate(), 60_000).unref();
+  setInterval(() => void checkAutoUpdate(), 30 * 60_000).unref();
+}

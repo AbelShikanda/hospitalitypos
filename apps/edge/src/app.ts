@@ -4,12 +4,17 @@ import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import {
   createSessionToken,
+  hashPin,
   hashSessionToken,
   normalizeRole,
   sessionExpiry,
   verifyPin,
 } from "@hpos/auth";
-import { createVenueSchema, pinLoginSchema } from "@hpos/contracts";
+import {
+  changePinSchema,
+  createVenueSchema,
+  pinLoginSchema,
+} from "@hpos/contracts";
 import type { Db } from "@hpos/db";
 import { newId } from "@hpos/domain";
 import { Hono } from "hono";
@@ -22,6 +27,7 @@ import {
   setSessionCookie,
   type AppEnv,
 } from "./auth.js";
+import { registerBookingApiRoutes } from "./booking-api.js";
 import { registerFloorRoutes } from "./floor.js";
 import { registerFeedbackRoutes } from "./feedback.js";
 import { registerKdsRoutes } from "./kds.js";
@@ -30,6 +36,7 @@ import { registerOrderRoutes } from "./orders.js";
 import { registerPaymentRoutes } from "./payments.js";
 import { registerPrintRoutes } from "./print.js";
 import { registerReportRoutes } from "./reports.js";
+import { registerRoomRoutes } from "./rooms.js";
 import { registerSettingsRoutes } from "./settings.js";
 import { registerStaffRoutes } from "./staff.js";
 import { registerShiftRoutes } from "./shifts.js";
@@ -39,12 +46,17 @@ import {
   registerSystemRoutes,
   type LifecycleHooks,
 } from "./system.js";
+import {
+  registerUpdateRoutes,
+  UpdateService,
+} from "./updates.js";
 
 export interface EdgeAppOptions {
   db: Db;
   version?: string;
   webDist?: string | null;
   lifecycle?: LifecycleHooks;
+  updates?: UpdateService;
 }
 
 const LOGIN_WINDOW_MS = 60_000;
@@ -98,6 +110,7 @@ export function createEdgeApp({
     restart: () => undefined,
     shutdown: () => undefined,
   },
+  updates = new UpdateService({ currentVersion: version }),
 }: EdgeAppOptions) {
   const app = new Hono<AppEnv>();
   const build = new Date().toISOString();
@@ -109,7 +122,7 @@ export function createEdgeApp({
   );
 
   app.get("/api/version", (context) =>
-    context.json({ app: version, edge: version, schema: 17, build }),
+    context.json({ app: version, edge: version, schema: 21, build }),
   );
 
   app.get("/api/bootstrap", async (context) => {
@@ -210,6 +223,7 @@ export function createEdgeApp({
       user_id: user.id,
       name: user.name,
       role,
+      must_change_pin: user.must_change_pin === 1,
       expires_at: expiresAt,
     });
   });
@@ -222,8 +236,44 @@ export function createEdgeApp({
       user_id: auth.userId,
       name: auth.name,
       role: auth.role,
+      must_change_pin: auth.mustChangePin,
       expires_at: auth.expiresAt,
     });
+  });
+
+  app.post("/api/auth/change-pin", requireAuth(db), async (context) => {
+    const body = await context.req.json().catch(() => null);
+    const parsed = changePinSchema.safeParse(body);
+    if (!parsed.success) {
+      return context.json({ error: "invalid_input" }, 400);
+    }
+
+    const auth = context.get("auth");
+    const user = await db
+      .selectFrom("users")
+      .select(["pin_hash"])
+      .where("id", "=", auth.userId)
+      .where("tenant_id", "=", auth.tenantId)
+      .where("is_active", "=", 1)
+      .executeTakeFirst();
+    if (!user || !verifyPin(parsed.data.current_pin, user.pin_hash)) {
+      return context.json({ error: "invalid_pin" }, 401);
+    }
+    if (parsed.data.current_pin === parsed.data.new_pin) {
+      return context.json({ error: "pin_unchanged" }, 400);
+    }
+
+    await db
+      .updateTable("users")
+      .set({
+        pin_hash: hashPin(parsed.data.new_pin),
+        must_change_pin: 0,
+      })
+      .where("id", "=", auth.userId)
+      .where("tenant_id", "=", auth.tenantId)
+      .execute();
+
+    return context.json({ changed: true });
   });
 
   app.post("/api/auth/logout", async (context) => {
@@ -296,8 +346,11 @@ export function createEdgeApp({
   registerShiftRoutes(app, db);
   registerStockRoutes(app, db);
   registerReportRoutes(app, db);
+  registerRoomRoutes(app, db);
+  registerBookingApiRoutes(app, db);
   registerEdgeSyncRoutes(app, db);
   registerSystemRoutes(app, db, lifecycle);
+  registerUpdateRoutes(app, db, updates);
 
   if (webDist !== null) {
     const dist =

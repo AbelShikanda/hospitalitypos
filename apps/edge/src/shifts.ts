@@ -21,11 +21,15 @@ function toShift(row: {
   clock_in_notes: string | null;
   clock_in_at: string;
   clock_out_at: string | null;
+  user_name: string;
+  user_role: string | null;
 }) {
   return {
     id: row.id,
     venue_id: row.venue_id,
     user_id: row.user_id,
+    user_name: row.user_name,
+    user_role: normalizeRole(row.user_role ?? ""),
     status: row.status,
     starting_cash_minor: row.starting_cash_minor,
     counted_cash_minor: row.counted_cash_minor,
@@ -82,7 +86,10 @@ export function registerShiftRoutes(app: Hono<AppEnv>, db: Db) {
       updated_at: now,
     };
     await db.insertInto("shifts").values(shift).execute();
-    return context.json(toShift(shift), 201);
+    return context.json(
+      toShift({ ...shift, user_name: auth.name, user_role: auth.role }),
+      201,
+    );
   });
 
   app.get("/api/shifts/active", requireAuth(db), async (context) => {
@@ -96,11 +103,19 @@ export function registerShiftRoutes(app: Hono<AppEnv>, db: Db) {
 
     const shift = await db
       .selectFrom("shifts")
-      .selectAll()
-      .where("tenant_id", "=", auth.tenantId)
-      .where("venue_id", "=", venue.id)
-      .where("user_id", "=", auth.userId)
-      .where("status", "=", "open")
+      .innerJoin("users", "users.id", "shifts.user_id")
+      .leftJoin("memberships", (join) =>
+        join
+          .onRef("memberships.user_id", "=", "shifts.user_id")
+          .onRef("memberships.tenant_id", "=", "shifts.tenant_id"),
+      )
+      .selectAll("shifts")
+      .select("users.name as user_name")
+      .select("memberships.role as user_role")
+      .where("shifts.tenant_id", "=", auth.tenantId)
+      .where("shifts.venue_id", "=", venue.id)
+      .where("shifts.user_id", "=", auth.userId)
+      .where("shifts.status", "=", "open")
       .executeTakeFirst();
     return context.json(shift ? toShift(shift) : null);
   });
@@ -116,13 +131,21 @@ export function registerShiftRoutes(app: Hono<AppEnv>, db: Db) {
 
     let query = db
       .selectFrom("shifts")
-      .selectAll()
-      .where("tenant_id", "=", auth.tenantId)
-      .where("venue_id", "=", venue.id);
+      .innerJoin("users", "users.id", "shifts.user_id")
+      .leftJoin("memberships", (join) =>
+        join
+          .onRef("memberships.user_id", "=", "shifts.user_id")
+          .onRef("memberships.tenant_id", "=", "shifts.tenant_id"),
+      )
+      .selectAll("shifts")
+      .select("users.name as user_name")
+      .select("memberships.role as user_role")
+      .where("shifts.tenant_id", "=", auth.tenantId)
+      .where("shifts.venue_id", "=", venue.id);
     if (!SHIFT_VIEW_ROLES.includes(auth.role)) {
-      query = query.where("user_id", "=", auth.userId);
+      query = query.where("shifts.user_id", "=", auth.userId);
     }
-    const shifts = await query.orderBy("clock_in_at", "desc").execute();
+    const shifts = await query.orderBy("shifts.clock_in_at", "desc").execute();
     return context.json(shifts.map(toShift));
   });
 
@@ -139,9 +162,17 @@ export function registerShiftRoutes(app: Hono<AppEnv>, db: Db) {
     }
     const shift = await db
       .selectFrom("shifts")
-      .selectAll()
-      .where("id", "=", context.req.param("id"))
-      .where("tenant_id", "=", auth.tenantId)
+      .innerJoin("users", "users.id", "shifts.user_id")
+      .leftJoin("memberships", (join) =>
+        join
+          .onRef("memberships.user_id", "=", "shifts.user_id")
+          .onRef("memberships.tenant_id", "=", "shifts.tenant_id"),
+      )
+      .selectAll("shifts")
+      .select("users.name as user_name")
+      .select("memberships.role as user_role")
+      .where("shifts.id", "=", context.req.param("id"))
+      .where("shifts.tenant_id", "=", auth.tenantId)
       .executeTakeFirst();
     if (!shift) return context.json({ error: "shift_not_found" }, 404);
     if (
@@ -187,9 +218,17 @@ export function registerShiftRoutes(app: Hono<AppEnv>, db: Db) {
     const auth = context.get("auth");
     const shift = await db
       .selectFrom("shifts")
-      .selectAll()
-      .where("id", "=", context.req.param("id"))
-      .where("tenant_id", "=", auth.tenantId)
+      .innerJoin("users", "users.id", "shifts.user_id")
+      .leftJoin("memberships", (join) =>
+        join
+          .onRef("memberships.user_id", "=", "shifts.user_id")
+          .onRef("memberships.tenant_id", "=", "shifts.tenant_id"),
+      )
+      .selectAll("shifts")
+      .select("users.name as user_name")
+      .select("memberships.role as user_role")
+      .where("shifts.id", "=", context.req.param("id"))
+      .where("shifts.tenant_id", "=", auth.tenantId)
       .executeTakeFirst();
     if (!shift) return context.json({ error: "shift_not_found" }, 404);
     if (
@@ -285,9 +324,17 @@ export function registerShiftRoutes(app: Hono<AppEnv>, db: Db) {
     const auth = context.get("auth");
     const shift = await db
       .selectFrom("shifts")
-      .selectAll()
-      .where("id", "=", context.req.param("id"))
-      .where("tenant_id", "=", auth.tenantId)
+      .innerJoin("users", "users.id", "shifts.user_id")
+      .leftJoin("memberships", (join) =>
+        join
+          .onRef("memberships.user_id", "=", "shifts.user_id")
+          .onRef("memberships.tenant_id", "=", "shifts.tenant_id"),
+      )
+      .selectAll("shifts")
+      .select("users.name as user_name")
+      .select("memberships.role as user_role")
+      .where("shifts.id", "=", context.req.param("id"))
+      .where("shifts.tenant_id", "=", auth.tenantId)
       .executeTakeFirst();
     if (!shift) return context.json({ error: "shift_not_found" }, 404);
     if (

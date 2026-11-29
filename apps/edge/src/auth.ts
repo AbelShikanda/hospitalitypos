@@ -17,6 +17,7 @@ export interface AuthContext {
   role: Role;
   sessionId: string;
   expiresAt: string;
+  mustChangePin: boolean;
 }
 
 export interface AppEnv {
@@ -49,6 +50,16 @@ export function clearSessionCookie(context: Context): void {
   deleteCookie(context, SESSION_COOKIE, { path: "/" });
 }
 
+function pathAllowedWithoutShift(path: string): boolean {
+  return (
+    path.startsWith("/api/auth/") ||
+    path.startsWith("/api/shifts") ||
+    path === "/api/health" ||
+    path === "/api/version" ||
+    path === "/api/bootstrap"
+  );
+}
+
 function pathAllowedForRole(
   role: Role,
   method: string,
@@ -58,6 +69,8 @@ function pathAllowedForRole(
     return (
       path.startsWith("/api/auth") ||
       path.startsWith("/api/shifts") ||
+      path.startsWith("/api/rooms") ||
+      path.startsWith("/api/bookings") ||
       path === "/api/version" ||
       path === "/api/health"
     );
@@ -98,7 +111,7 @@ export function requireAuth(db: Db) {
 
     const user = await db
       .selectFrom("users")
-      .select(["id", "name", "tenant_id"])
+      .select(["id", "name", "tenant_id", "must_change_pin"])
       .where("id", "=", session.user_id)
       .where("tenant_id", "=", session.tenant_id)
       .where("is_active", "=", 1)
@@ -120,6 +133,28 @@ export function requireAuth(db: Db) {
       return context.json({ error: "forbidden" }, 403);
     }
 
+    if (
+      user.must_change_pin === 1 &&
+      !context.req.path.startsWith("/api/auth/") &&
+      context.req.path !== "/api/health" &&
+      context.req.path !== "/api/version"
+    ) {
+      return context.json({ error: "pin_change_required" }, 403);
+    }
+
+    if (role !== "owner" && !pathAllowedWithoutShift(context.req.path)) {
+      const activeShift = await db
+        .selectFrom("shifts")
+        .select("id")
+        .where("tenant_id", "=", user.tenant_id)
+        .where("user_id", "=", user.id)
+        .where("status", "=", "open")
+        .executeTakeFirst();
+      if (!activeShift) {
+        return context.json({ error: "shift_required" }, 403);
+      }
+    }
+
     context.set("auth", {
       tenantId: user.tenant_id,
       userId: user.id,
@@ -127,6 +162,7 @@ export function requireAuth(db: Db) {
       role,
       sessionId: session.id,
       expiresAt: session.expires_at,
+      mustChangePin: user.must_change_pin === 1,
     });
 
     await next();

@@ -5,6 +5,7 @@ import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
 import { subscribeEvents } from "./events.js";
+import { kitchenTicketPayload } from "./kitchen-ticket.js";
 import { loadOrder } from "./orders.js";
 
 const ACTIVE_STATUSES = ["open", "sent", "preparing", "ready", "served"];
@@ -107,8 +108,11 @@ export function registerKdsRoutes(app: Hono<AppEnv>, db: Db) {
     const orders = await db
       .selectFrom("orders")
       .leftJoin("dining_tables", "dining_tables.id", "orders.table_id")
+      .leftJoin("bookings", "bookings.id", "orders.booking_id")
+      .leftJoin("rooms", "rooms.id", "bookings.room_id")
       .selectAll("orders")
       .select("dining_tables.name as table_name")
+      .select("rooms.number as room_number")
       .where("orders.tenant_id", "=", auth.tenantId)
       .where("orders.venue_id", "=", venue.id)
       .where("orders.status", "in", ACTIVE_STATUSES)
@@ -128,6 +132,7 @@ export function registerKdsRoutes(app: Hono<AppEnv>, db: Db) {
           number: full.number,
           status: full.status,
           table_name: order.table_name ?? null,
+          room_number: order.room_number ?? null,
           created_at: full.created_at,
           notes: full.notes,
           items,
@@ -217,25 +222,7 @@ export function registerKdsRoutes(app: Hono<AppEnv>, db: Db) {
     if (!station) return context.json({ error: "station_not_found" }, 404);
 
     const items = order.items.filter((item) => item.station_id === body.station_id);
-    const lines = [
-      station.name.toUpperCase(),
-      order.number,
-      "-".repeat(32),
-      ...items.map(
-        (item) =>
-          `${item.quantity}x ${item.name}${item.course ? ` (${item.course})` : ""}`,
-      ),
-      ...items.flatMap((item) =>
-        item.modifiers.map((modifier) => `  ${modifier.name}`),
-      ),
-      ...(order.notes ? [order.notes] : []),
-      "-".repeat(32),
-    ];
-    const text = `${lines.join("\n")}\n`;
-    const bytes = Buffer.concat([
-      Buffer.from(text, "utf8"),
-      Buffer.from([0x1d, 0x56, 0x42, 0x00]),
-    ]);
+    const payload = kitchenTicketPayload(order, station.name, items);
 
     const now = new Date().toISOString();
     const job = {
@@ -244,11 +231,7 @@ export function registerKdsRoutes(app: Hono<AppEnv>, db: Db) {
       venue_id: order.venue_id,
       order_id: order.id,
       type: "kitchen",
-      payload: JSON.stringify({
-        text,
-        bytes: bytes.toString("base64"),
-        kickDrawer: false,
-      }),
+      payload: JSON.stringify(payload),
       status: "queued",
       attempts: 0,
       error: null,
