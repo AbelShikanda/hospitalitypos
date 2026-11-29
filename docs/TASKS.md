@@ -35,7 +35,10 @@ and a staff member can log in.
       edge tests on SQLite.
 - [x] Edge serves the built web PWA at `/` with SPA fallback; launcher builds it
       on first run and resolves pnpm from a minimal desktop `PATH`.
-- [x] Seed script: one tenant, one venue, sample roles.
+- [x] Seed script: one tenant, one venue, default Admin owner (`1234`) with forced PIN change; no demo menu/floor/staff.
+- [x] Separate idempotent sample seeder: staff, menu/modifiers, floor/tables,
+      stock/suppliers/recipes, room types/rooms and bookings; never changes the
+      Admin PIN or runs automatically.
 - [ ] Zero-cost audit: all deps OSS/self-hostable; no paid service required.
 - [x] `docs/AGENT.md` commands verified against real scripts.
 
@@ -55,8 +58,9 @@ start; Settings → Danger Zone can restart/shut down the edge.
 - [x] Mode detection (`VITE_APP_MODE` + `/api/health` probe) and feature flags;
       KDS navigation is hidden in hosted mode; lifecycle controls use the same
       flags and stay hidden in hosted mode.
-- [ ] Data-layer repository interface with IndexedDB adapter (hosted) and edge
-      API adapter (edge).
+- [x] Hosted data adapter over IndexedDB for the demo core (menu, floor,
+      tables, orders, bill, payments); edge keeps the API adapter. The adapter
+      auto-signs in as a demo owner and hides edge-only navigation.
 - [x] Inject `__APP_VERSION__` (semver + git SHA + build time); serve
       `/version.json` and `/api/version` (`{ app, edge, schema, build }`).
 - [x] Manifest + icons (192/512/maskable) + `theme_color`/`background_color`.
@@ -68,8 +72,9 @@ start; Settings → Danger Zone can restart/shut down the edge.
       non-blocking "Update available" banner, defer reload while a bill is open,
       "Check for updates" in Settings.
 - [x] SW update banner shows versioned release notes from `changelog.json`.
-- [ ] Edge updater: check signed image tags, notify admins, configurable update
-      window, rollback on failed health check.
+- [x] Edge updater: check GitHub Releases, verify SHA-256 checksums, notify
+      admins through Settings/system events, configurable update window, host
+      apply script with health-check rollback.
 - [x] Settings → Danger Zone: Restart / Shut down server with role + PIN
       re-auth + typed confirmation + open-bill/shift guard + audit.
 - [x] `POST /api/system/restart` and `/shutdown`: flush outbox sync, close
@@ -77,7 +82,8 @@ start; Settings → Danger Zone can restart/shut down the edge.
       Printers open per job, so there are no persistent printer sockets to close.
 - [x] Docker restart policy `no` in the edge image/release docs.
 - [x] "Server stopped" screen + restart instructions; hide lifecycle in hosted.
-- [ ] CI: publish hosted build to Pages (blocked on the hosted data adapter).
+- [x] CI: publish the hosted build to Pages on `main` with the repository
+      subpath and `VITE_APP_MODE=hosted`.
 - [x] CI: build the edge image and create a GitHub Release on `v*` tags with
       hosted zip, edge image tar, checksums and changelog.
 - [x] Edge container image (`docker/edge/Dockerfile`) starts without Corepack or
@@ -87,11 +93,14 @@ start; Settings → Danger Zone can restart/shut down the edge.
       check, `.env` bootstrap, seed, start, print LAN URL + QR.
 - [x] Hosted-mode demo banner (sample data, not for real money, no hardware);
       KDS, lifecycle and printer/cash-drawer controls stay hidden in hosted mode.
+- [x] Hosted IndexedDB demo persists menu/floor/order/payment writes across
+      reloads; rooms, stock, reports, staff, settings and shifts stay edge-only.
 - [x] Desktop launchers: Linux `.desktop` (`Terminal=false`), Windows `wscript` + hidden PowerShell, macOS `.app` bundle — no console windows.
 - [x] Shortcut installers create Desktop + app-menu entries on all three OSes.
 - [x] Launcher starts edge or preview, waits for health, opens Chrome/Edge
       app-mode window, logs to file.
-- [ ] **Every release includes a desktop shortcut** (release checklist item).
+- [x] **Every release includes a desktop shortcut** via
+      `hospitality-pos-desktop-<version>.zip` (release checklist item).
 - [x] `docs/DESKTOP.md` documents the shortcuts and the no-console rule.
 
 ---
@@ -113,12 +122,33 @@ data survives an edge-node restart.
 - [x] Move/merge tables with table-status updates and audit events.
 - [x] Settings-based floor management: add areas/tables, rename/reseat, delete
       only when no open order, duplicate-name guard.
-- [x] Settings-based menu management: add categories, edit price/availability.
+- [x] Settings-based menu management: add/rename/delete categories, add/edit/delete items, price, availability, course and station.
 - [x] Local persistence on edge (SQLite) + restart survival.
 - [x] Optimistic UI in PWA with queued-write indicator.
 - [x] Idempotency keys on order creation and safe transition retries.
 - [x] Outbox write on every mutation with retry on reconnect.
 - [x] Audit log for order events.
+
+---
+
+## Phase 1b — Rooms and guest folios (P1)
+
+**Exit:** A guest can be booked into a room, charged for kitchen orders, paid,
+and checked out; housekeeping can update room status without cash access.
+
+- [x] Room types with rate, capacity, beds and kitchen/bathroom/Wi-Fi/TV flags.
+- [x] Rooms with number, floor and available/occupied/cleaning/maintenance status.
+- [x] Manual bookings: guest details, dates, rate, deposit and notes.
+- [x] Role access: owner/manager/cashier manage bookings; housekeeping sees rooms
+      and updates cleaning status; waiters and kitchen have no room access.
+- [x] Check-in/check-out with room status updates; check-out blocks while a
+      balance is outstanding.
+- [x] Guest folio: room total + kitchen orders + deposit/payments; record cash,
+      M-Pesa and card payments.
+- [x] Room-service orders use the normal kitchen/KDS flow; bar items must be paid
+      immediately and cannot be charged to a room.
+- [x] External booking API with venue-scoped bearer tokens, idempotent
+      `external_ref`, availability lookup and cancel; webhooks remain queued.
 
 ---
 
@@ -136,7 +166,7 @@ all with the internet unplugged.
 - [x] Receipt model + 80mm ESC/POS layout (header, items, tax, totals, footer).
 - [x] Edge device bridge: network printer, print queue with retry.
 - [x] Cash drawer kick via printer pulse.
-- [ ] Print routing: receipt printer vs kitchen/bar station.
+- [x] Send queues separate kitchen/bar station tickets; KDS filters by station and reprints per station.
 - [x] Failed-print surfacing in UI (never silent).
 
 ---
@@ -198,6 +228,8 @@ Z-report that balances.
       managers have no Settings navigation.
 - [x] Server-side route guard limits kitchen to KDS/shifts and housekeeping to
       shifts; owners cannot clock in or out.
+- [x] Non-owner staff must have an open shift before any non-auth API route is
+      allowed; the app shows a clock-in gate and returns to it after clock-out.
 - [x] Owner shift view is history/Z-report only; shift history and reports show
       clock-in and clock-out notes.
 - [x] Playwright E2E smoke: role navigation, Staff CRUD, Settings areas/tables,
@@ -292,7 +324,8 @@ orders or double charges.
 - [ ] Multi-currency / multi-language timing.
 - [ ] Edge packaging: Docker-only vs optional single binary (Bun/Node SEA) for
       non-technical venues.
-- [ ] Hosted demo scope: how much can run with IndexedDB before requiring edge?
+- [x] Hosted demo scope: menu, floor, tables, orders, bill and payments run on
+      IndexedDB; other modules remain edge-only.
 - [ ] Optional status page (self-hosted Uptime Kuma) and domain name.
 
 ## Definition of done (per task)

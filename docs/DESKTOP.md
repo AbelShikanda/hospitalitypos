@@ -17,6 +17,10 @@ native wrapper (Tauri) is optional — it is not required for MVP.
 3. Else, if `apps/edge` exists → start it in the background.
 4. Else, start the **branded preview server** so the shortcut works before
    Phase 0 is built. Once the real edge exists, the preview is bypassed.
+
+In a release bundle, the launcher prefers
+`docker/edge/docker-compose.release.yml`, loads the bundled edge image if it is
+missing, and keeps data in `edge-data/` beside the bundle.
 5. Open Chrome/Edge with `--app=<url>`; fall back to the default browser.
 6. Never open a console window; write everything to a log file.
 
@@ -41,10 +45,12 @@ Why no console:
 ## Release requirement
 
 Every GitHub Release includes:
-- [ ] The shortcut installer for Linux, Windows and macOS.
-- [ ] The icon in SVG/PNG/ICO.
-- [ ] A tested launcher that starts the edge with no console.
-- [ ] A "Stop" action (right-click menu on Linux, in-app Danger Zone later).
+- [x] The shortcut installer for Linux, Windows and macOS.
+- [x] The icon in SVG/PNG/ICO.
+- [x] A tested launcher that starts the edge with no console.
+- [x] A "Stop" action (right-click menu on Linux, in-app Danger Zone later).
+- [x] `hospitality-pos-desktop-<version>.zip` with the launcher, installers,
+      release Compose file, docs and the edge image archive.
 
 ## Testing
 

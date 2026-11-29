@@ -14,6 +14,8 @@ Outputs land in `release/<tag>/`:
 
 - `hospitality-pos-web-<version>.zip` — hosted/PWA static build.
 - `hospitality-pos-edge-<version>.tar.gz` — `docker save` archive of the edge image.
+- `hospitality-pos-desktop-<version>.zip` — launcher, shortcuts, release Compose
+  file, and the edge image archive.
 - `changelog.json` — notes shown by the in-app update banner.
 - `SHA256SUMS` — checksums for the files above.
 
@@ -27,8 +29,9 @@ POS_SKIP_DOCKER_IMAGE=1 POS_SKIP_INSTALL=1 pnpm release:build 0.0.1-test
 
 Pushing a tag such as `v1.2.3` runs the full test matrix, builds the release
 artifacts, uploads them as a workflow artifact, and creates a GitHub Release with
-the generated notes. The release job does not publish GitHub Pages yet; the hosted
-demo still needs the IndexedDB repository adapter.
+the generated notes. Pushing `main` also builds the hosted IndexedDB demo with
+`VITE_APP_MODE=hosted` and the repository subpath, then deploys it to GitHub
+Pages. Enable **Settings → Pages → Source: GitHub Actions** once per repository.
 
 ## Docker
 
@@ -44,5 +47,5 @@ operator starts it again.
 
 - [ ] Version and `apps/web/public/changelog.json` agree.
 - [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e && pnpm build`.
-- [ ] Desktop shortcut installer is included in the release notes or bundle.
+- [x] Desktop shortcut installer is included in the release bundle.
 - [ ] Backup/restore and lifecycle drills pass on the target edge box.

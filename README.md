@@ -59,6 +59,8 @@ Tablet / PWA  ── LAN ──>  Edge node (Hono + Kysely + SQLite)
 - Touch order taking: tables → menu → modifiers → cart → send to kitchen.
 - VAT-inclusive pricing helpers and append-only order events.
 - Desktop launchers for Linux, Windows and macOS with no console windows.
+- Hosted IndexedDB demo for GitHub Pages, plus checksum-verified edge updates
+  staged in Settings and applied by a host script with health-check rollback.
 
 ## Quick start
 
@@ -82,7 +84,9 @@ Start at [`docs/README.md`](docs/README.md). Key reads:
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — architecture decisions (ADRs).
 - [`docs/TASKS.md`](docs/TASKS.md) — live phased roadmap.
 - [`docs/PAYMENTS.md`](docs/PAYMENTS.md) — cash, M-Pesa and PDQ design.
+- [`docs/BOOKING-API.md`](docs/BOOKING-API.md) — external booking channels and tokens.
 - [`docs/DESKTOP.md`](docs/DESKTOP.md) — shortcut and launcher rules.
+- [`docs/UPDATES.md`](docs/UPDATES.md) — staged edge updates and rollback.
 
 ## Project status
 

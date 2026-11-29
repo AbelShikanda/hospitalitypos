@@ -85,6 +85,11 @@ scripts/     launch + install helpers
 | `CLOUD_TOKEN` | edge | Edge→cloud auth |
 | `DEVICE_BRIDGE_TOKEN` | edge | Local bridge auth |
 | `LOG_LEVEL` | all | Pino level |
+| `POS_UPDATE_REPO` | edge | GitHub repository for release checks |
+| `POS_UPDATE_FEED_URL` | edge | Override the release feed |
+| `POS_UPDATE_TOKEN` | edge | Optional GitHub token for private releases |
+| `POS_UPDATE_DIR` | edge | Staged update archives and `pending.json` |
+| `POS_HEALTH_URL` | edge host | Health probe for the apply script |
 
 Secrets never committed. Daraja credentials are **per tenant**, encrypted at
 rest in the DB — not global env.
@@ -110,8 +115,9 @@ pnpm docker:edge    # build/run edge image
 
 ## Deployment profiles
 
-- **Hosted demo** — static build → GitHub Pages. IndexedDB, seeded data, no
-  hardware, no lifecycle controls.
+- **Hosted demo** — static build → GitHub Pages (`pnpm build:hosted`, or the
+  Pages workflow with `VITE_BASE_PATH=/<repo>/`). IndexedDB demo core, seeded
+  data, auto demo owner, no hardware or lifecycle controls.
 - **Edge** — Docker Compose on a venue mini PC (N100 / Pi 5 + SSD + UPS). Serves
   the PWA on the LAN; one-command launcher prints LAN URL + QR.
 - **Cloud** — Docker on a VPS; Postgres or MySQL; cron for jobs; Let's Encrypt.

@@ -16,7 +16,9 @@ humans and AI coding agents.
 | [`UI.md`](./UI.md)                           | UI/layout guide + what to hand the agent                         | Design direction or screens change           |
 | [`VISUAL-IDENTITY.md`](./VISUAL-IDENTITY.md) | Colour/type/depth tokens (dark, light, optional neon)            | Palette or brand direction changes           |
 | [`PAYMENTS.md`](./PAYMENTS.md)               | Payment methods, M-Pesa/PDQ flows, state machine, reconciliation | Payment method or provider changes           |
+| [`BOOKING-API.md`](./BOOKING-API.md)         | External booking channels, bearer tokens, availability and cancel | Booking API contract changes                 |
 | [`DESKTOP.md`](./DESKTOP.md)                 | Desktop app + shortcuts, no-console launchers, installers        | Shortcut or launcher changes                 |
+| [`UPDATES.md`](./UPDATES.md)                 | Edge release checks, staging, update window, host apply/rollback | Update or release changes                    |
 | [`PROVISIONING.md`](./PROVISIONING.md)       | Edge box, LAN devices, printers, cloud sync and backups          | Device setup or network requirements change  |
 | [`LAUNCH.md`](./LAUNCH.md)                   | Chaos, load, security, backup and pilot drills                   | Launch checklist or drill procedure changes  |
 | [`TASKS.md`](./TASKS.md)                     | Phased roadmap and living checklist                              | Work starts, finishes, or is re-prioritized  |
@@ -30,11 +32,12 @@ humans and AI coding agents.
 4. `UI.md` — know the screens and what to provide.
 5. `VISUAL-IDENTITY.md` — know the visual tokens and usage rules.
 6. `PAYMENTS.md` — know how cash, M-Pesa and PDQ fit together.
-7. `DESKTOP.md` — every release ships a desktop shortcut.
-8. `PROVISIONING.md` — prepare the edge box and venue devices.
-9. `LAUNCH.md` — run the drills before a pilot.
-10. `TASKS.md` — pick the next task.
-9. `AGENT.md` — follow the working rules while doing it.
+7. `BOOKING-API.md` — know the external booking contract.
+8. `DESKTOP.md` — every release ships a desktop shortcut.
+9. `PROVISIONING.md` — prepare the edge box and venue devices.
+10. `LAUNCH.md` — run the drills before a pilot.
+11. `TASKS.md` — pick the next task.
+12. `AGENT.md` — follow the working rules while doing it.
 
 ## Ground rules for this folder
 

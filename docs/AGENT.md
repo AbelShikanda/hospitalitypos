@@ -61,7 +61,8 @@ pnpm format:check
 pnpm typecheck
 pnpm test           # Vitest
 pnpm db:migrate     # run Kysely migrations
-pnpm db:seed        # seed demo tenant/staff/menu/floor
+pnpm db:seed        # seed tenant/venue/default Admin (forced PIN change)
+pnpm db:seed:samples # add idempotent demo staff/menu/floor/stock/rooms/bookings
 pnpm docker:edge    # build + start the edge image via Docker Compose
 pnpm test:e2e       # Playwright role/settings smoke suite
 pnpm release:build  # hosted zip + edge image tar + checksums
@@ -109,8 +110,8 @@ pnpm release:build  # hosted zip + edge image tar + checksums
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`,
   `test:`, `chore:`). Small, focused commits.
 - **Comments:** only where intent is non-obvious; no narrating the code.
-- **Dual-mode:** access data through the repository interface, never import edge
-  APIs into the hosted build; gate edge-only UI behind feature flags.
+- **Dual-mode:** access data through the `apiFetch` adapter boundary, never
+  import edge APIs into the hosted build; gate edge-only UI behind feature flags.
 - **Versioning:** semver; inject version/build metadata at build time; never
   hardcode a version in source.
 - **Base path:** use the router basename and `import.meta.env.BASE_URL`; no

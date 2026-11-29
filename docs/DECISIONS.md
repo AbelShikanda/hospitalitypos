@@ -995,6 +995,181 @@ least-privilege access, and tips are explainable from shift sales. Per-bill
 payment splits are visible individually while venue-wide payment mix is hidden
 from waiters.
 
+## ADR-037 — First-run Admin, station routing and accommodation
+
+**Status:** Accepted
+
+**Context:** A fresh venue must start with no demo data, the owner must not keep
+the published default PIN, menus need clear kitchen/bar routing, and hotels need
+rooms, bookings and guest folios without weakening cash controls.
+
+**Decision:**
+
+- A fresh database seeds one tenant, one venue, Kitchen/Bar stations and one
+  `Admin` owner with PIN `1234`. The Admin has `must_change_pin = 1`; all API
+  routes except auth, health and version return `pin_change_required` until
+  `/api/auth/change-pin` succeeds. No demo menu, floor, tables or staff are
+  seeded. Existing tenants without users receive the same Admin.
+- Menu categories and items are owner CRUD. Categories cannot be deleted while
+  they contain items. Item deletion removes modifier links and venue prices;
+  station assignment is tenant-validated.
+- Sending an order queues one kitchen ticket per assigned station and records
+  station IDs on the `sent` event. KDS continues to filter tickets by station.
+  The same idempotent station-ticket helper covers create-and-send and append-and-
+  send, not only the explicit Send endpoint.
+- Accommodation adds `room_types`, `rooms`, `bookings` and `booking_payments`.
+  Orders may carry `booking_id`; kitchen charges are summed into the guest folio
+  and paid at the booking level. Bar items are rejected for room charging and
+  must be paid immediately. Check-out is refused while the folio balance is
+  positive.
+- Owner/manager/cashier manage bookings and payments; housekeeping can list rooms
+  and bookings and change room status to available/cleaning/maintenance; waiters
+  and kitchen have no room routes. Booking `source` is `manual` for now, leaving
+  room for the external API contract.
+- Shift history joins `users`/`memberships` so each row shows staff name, role,
+  notes and cash amounts; role-based scoping is unchanged.
+
+**Consequences:** A reset produces only a forced-change Admin, so demo data must
+be created deliberately. Station tickets are queued automatically but physical
+printer routing still depends on the configured bridge. Room folios reuse the
+order/payment audit path for kitchen charges while accommodation payments have
+their own append-only table.
+
+## ADR-038 — Non-owner access requires an open shift
+
+**Status:** Accepted
+
+**Context:** Sales attribution and cash reports depend on an open shift, but
+staff could previously browse and take orders before clocking in. The owner is a
+reviewer, not an operational seller, and must not be blocked by shift state.
+
+**Decision:**
+
+- `requireAuth` rejects non-owner requests with `shift_required` (403) when the
+  user has no open shift for the session tenant/venue context. Auth, shifts,
+  health, version and bootstrap remain reachable so users can clock in or sign
+  out.
+- The web app shows a clock-in gate for non-owner sessions before the main
+  shell. The gate captures the starting cash for cash roles and an optional
+  note. Clocking out from the Shifts page returns the user to the gate.
+- Owners bypass the gate and continue to review history and Z-reports without
+  clocking in.
+
+**Consequences:** Every non-owner sale is tied to an open shift, while the owner
+can still operate the venue during setup. A lost session or closed shift
+requires a deliberate clock-in before service resumes.
+
+## ADR-039 — Sample data is an explicit, idempotent seeder
+
+**Status:** Accepted
+
+**Context:** A fresh install must not silently contain demo menu, floor, staff or
+booking data, but demos and onboarding need realistic records. Running sample
+data automatically on every startup would also duplicate records and mix with
+real operations.
+
+**Decision:**
+
+- `pnpm db:seed` remains the minimal tenant/venue/default Admin seed.
+- `pnpm db:seed:samples` runs the minimal seed first, then adds sample staff,
+  menu categories/items/modifiers, areas/tables, stock/suppliers/recipes, room
+  types/rooms and two bookings. It is idempotent by tenant-scoped names (and
+  booking guest/date) and never changes the Admin PIN or forced-change flag.
+- Sample staff use PIN `1234` and do not require a PIN change; the sample
+  in-house booking occupies room 101 and has a fully covered deposit.
+- The command is never called by startup, migrations or the E2E harness.
+
+**Consequences:** Demos can be loaded deliberately and safely re-run, while a
+production database stays empty until real data is entered.
+
+## ADR-040 — External bookings use venue-scoped bearer tokens
+
+**Status:** Accepted
+
+**Context:** Channel partners need to create and cancel room bookings without a
+staff session, while tenant isolation, idempotency and cash controls must stay
+intact. Partner retries and duplicate submissions are normal.
+
+**Decision:**
+
+- `booking_channels` stores one row per venue channel with a SHA-256 token hash,
+  active flag and last-used timestamp. Tokens are generated server-side,
+  prefixed `hpos_bk_`, returned only once, and sent as a bearer token. Revoking
+  deactivates the channel without deleting its historical bookings.
+- External bookings add `bookings.channel_id` and `bookings.external_ref`.
+  `external_ref` is required and idempotent per channel. Repeating a create
+  returns the existing booking. `source` is `api`.
+- Partners may pass a specific `room_id` or a `room_type_id` for automatic
+  allocation. Allocation respects maintenance status and overlapping
+  `booked`/`checked_in` stays. Rates default to the room type base rate.
+- The API supports room-type listing, availability lookup, create, read and
+  cancel. Check-in, folio charges, payments and check-out remain staff-only POS
+  actions. Webhooks are deliberately deferred; partners poll the booking.
+- Owner-only endpoints manage channels; managers and staff cannot mint tokens.
+
+**Consequences:** A leaked token is limited to one venue's booking creation and
+can be revoked immediately. Partner retries are safe, and external inventory
+cannot bypass folio or cash controls.
+
+## ADR-041 — Hosted demo uses an IndexedDB core adapter
+
+**Status:** Accepted
+
+**Context:** GitHub Pages cannot run the edge server, but the public demo must
+still install as a PWA and show real ordering behaviour. The edge remains the
+production path, so the hosted demo must not fork the UI or pretend to support
+payments, printing or hardware.
+
+**Decision:**
+
+- The web app routes same-origin `/api/*` calls through an adapter. In edge mode
+  it uses `fetch`; in hosted mode it uses an IndexedDB-backed demo service.
+- Hosted mode auto-signs in as `Demo Owner`, bypassing PIN and shift gates. A
+  banner states that data is sample-only and hardware is disabled.
+- The demo persists menu categories/items, floor areas/tables, orders, order
+  items, notes, discounts, status changes, move/merge and payments in
+  IndexedDB. A seeded menu and floor are created on first load.
+- Hosted navigation is limited to Tables, Orders, Bill and Menu. KDS, rooms,
+  stock, reports, shifts, staff, settings, feedback and booking-channel tools
+  remain edge-only. Receipt printing, drawer kick and KDS events are not started.
+- The adapter is intentionally a fetch-shaped boundary rather than a new domain
+  layer, so edge API contracts remain the source of truth and can later be
+  reused by a formal repository interface.
+
+**Consequences:** The Pages demo can take orders and record demo payments across
+reloads without a server. It cannot manage rooms, stock, staff or real money,
+and the banner plus hidden navigation make that boundary visible.
+
+## ADR-042 — Edge updates are staged in-app and applied by a host script
+
+**Status:** Accepted
+
+**Context:** The edge runs as a Docker container or a source checkout. It cannot
+safely replace its own image from inside the API process: the process dies
+mid-restart, so it cannot verify the new health check or roll back. The project
+also has no container registry or signing key yet, but GitHub Releases already
+publish a `docker save` archive and `SHA256SUMS`.
+
+**Decision:**
+
+- The edge checks the latest GitHub Release, finds the edge archive and
+  `SHA256SUMS`, downloads the archive, verifies SHA-256, and stages it with a
+  `pending.json` manifest.
+- Owners configure automatic download and a local-time update window. Staging is
+  blocked while bills or shifts are open.
+- `scripts/apply-edge-update.sh` is the only component that applies an update.
+  It runs from cron/systemd, respects the window, tags the current image for
+  rollback, loads the new image, waits for `/api/health`, and restores the
+  previous image if health fails.
+- The API exposes check/stage/status only. There is no in-process apply endpoint.
+- Signatures are deferred; checksum verification is the current integrity gate.
+  The staging contract can add cosign/minisign later.
+
+**Consequences:** Updates survive API restarts and can be rolled back. Applying
+requires a host-side timer and Docker Compose. Source checkouts still apply
+releases manually. The update window is enforced by the host script, not by
+trusting the browser.
+
 ## Open decisions (not yet resolved)
 
 - PDQ vendor/bank (e.g. local acquirer, Pesapal, DPO) and protocol (LAN/SDK/
