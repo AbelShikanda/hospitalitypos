@@ -955,7 +955,7 @@ storage.
 
 ## ADR-036 — Operational roles, owner controls and waiter tips
 
-**Status:** Accepted
+**Status:** Superseded by ADR-043 for housekeeping navigation
 
 **Context:** Venues need department-specific access (housekeeping never handles
 cash), waiters must not see each other's tabs, and staff administration must not
@@ -966,7 +966,8 @@ incentive tied to sales.
 
 - Roles are `owner`, `manager`, `cashier`, `waiter`, `kitchen`, `housekeeping`.
   Only active users are returned by bootstrap and can hold a PIN session.
-  Kitchen staff get KDS and Shifts; housekeeping gets Shifts only.
+  Kitchen staff get KDS and Shifts; housekeeping gets Shifts only (superseded by
+  ADR-043, which adds Rooms and the room-service delivery queue).
 - A dedicated Staff page lets owner and manager list/create/update staff and
   change roles. Only the owner may delete users or grant owner/manager roles.
   Self and last-owner deletion are refused. Manager navigation contains Staff
@@ -1169,6 +1170,71 @@ publish a `docker save` archive and `SHA256SUMS`.
 requires a host-side timer and Docker Compose. Source checkouts still apply
 releases manually. The update window is enforced by the host script, not by
 trusting the browser.
+
+## ADR-043 — Room operations use explicit status transitions and per-user notifications
+
+**Status:** Accepted
+
+**Context:** Accommodation needs to coordinate front desk, kitchen and
+housekeeping without refreshing the whole app. Rooms must not be sold while
+occupied, cleaning or under maintenance, and check-out must not silently make a
+room sellable before housekeeping finishes.
+
+**Decision:**
+
+- Room status changes are validated server-side with an explicit transition map
+  (`available ↔ cleaning`, `available → maintenance`, `maintenance → available`).
+  `occupied` is only set by check-in and cleared by check-out.
+- Booking availability is derived from room status plus date-overlap checks and
+  is re-validated when a booking is created or edited.
+- Room-service orders keep the normal order status machine and add a separate
+  `delivery_status` (`pending`, `preparing`, `ready`, `out_for_delivery`,
+  `delivered`) for the housekeeping delivery queue.
+- Notifications are persisted per recipient user, role-targeted on creation,
+  scoped to tenant/venue, and streamed over SSE. The client keeps a bell with
+  unread count and can deep-link to Rooms or Tables.
+- Table transfers remain the same order ID and are re-checked inside the
+  transaction; an occupied target is rejected and source/target table status is
+  updated atomically.
+
+**Consequences:** Front desk, kitchen and housekeeping see the same booking/room
+state without polling. Notification rows grow with staff count, so the API
+returns a bounded recent list and unread count. Delivery state is additive and
+does not alter existing kitchen/order statuses.
+
+## ADR-044 — Reservations are table holds, not room bookings; audit is append-only
+
+**Status:** Accepted
+
+**Context:** The app already has room bookings and order events, but front-of-house
+needs table reservations with their own lifecycle, and operators need one
+tenant-scoped record of sensitive mutations. Reusing room bookings would mix
+room sales with table planning; extending order events would leave staff,
+settings and stock changes invisible.
+
+**Decision:**
+
+- Reservations live in a dedicated `reservations` table with guest/contact,
+  party size, date/time, optional table, notes and an explicit status:
+  `reserved`, `confirmed`, `arrived`, `seated`, `cancelled`, `no_show`, `expired`.
+- Reserving a table marks it `reserved` only while free; cancelling/expiring
+  clears it only when no other active reservation exists for that table/date.
+  A table conflict is rejected when another active reservation is within two
+  hours on the same table/date.
+- Reservations are managed only by owner/manager/cashier through the API and UI;
+  they never create room bookings or occupy a table until an order is opened.
+- `audit_events` is append-only. A global middleware records authenticated
+  mutating requests after the handler runs, with actor, tenant, venue (when
+  supplied), method/path, entity, HTTP status, success flag and redacted request
+  details. PINs, passwords, tokens, secrets and credentials are redacted.
+- Owners can read the audit trail from Activity with date, result, entity and
+  search filters; managers and other roles cannot; no update/delete API is
+  exposed.
+
+**Consequences:** Table reservations can be planned without affecting room
+availability. Audit failures never block the primary request. Generic audit
+records the submitted values and HTTP outcome, not a full field-by-field diff;
+money/order entities still keep their richer order/payment event trails.
 
 ## Open decisions (not yet resolved)
 

@@ -145,10 +145,34 @@ and checked out; housekeeping can update room status without cash access.
       balance is outstanding.
 - [x] Guest folio: room total + kitchen orders + deposit/payments; record cash,
       M-Pesa and card payments.
-- [x] Room-service orders use the normal kitchen/KDS flow; bar items must be paid
-      immediately and cannot be charged to a room.
+- [x] Room-service orders use the normal kitchen/KDS flow; kitchen and bar items
+      route to their stations and are charged to the guest folio.
 - [x] External booking API with venue-scoped bearer tokens, idempotent
       `external_ref`, availability lookup and cancel; webhooks remain queued.
+- [x] Date-aware room availability excludes occupied, cleaning, maintenance and
+      overlapping bookings; server re-checks availability on create/update.
+- [x] Booking cards with guest/stay details, adults/children, source, search,
+      tabs, sorting, payment progress and expandable folio details.
+- [x] Booking folio and payment modals; payment notes, idempotency and
+      overpayment protection; room-service orders show delivery progress.
+- [x] Room-service delivery status (`out_for_delivery`, `delivered`) with a
+      housekeeping delivery queue and role-aware actions.
+- [x] Persisted role-targeted notifications with unread counts and SSE updates
+      for check-in/out, room readiness, payments, table moves and room service.
+- [x] Manager Rooms navigation; housekeeping room status actions remain limited
+      to cleaning/availability/maintenance and never expose cash controls.
+- [x] Settings section separators and responsive owner configuration grids
+      (3/2/1 columns); table moves show free-table selection and confirmation.
+- [x] Table-move selector refreshes floor availability from the API before
+      moving, and the server also rejects a target with an active order.
+- [x] Table reservations are separate from room bookings: date/time, party,
+      table/area, staff-visible status transitions, conflict checks and reserved
+      floor status.
+- [x] Append-only audit trail captures authenticated mutations with method,
+      path, actor, entity, status and redacted request details; Activity is
+      owner-only.
+- [x] Shift history supports date, staff, status and search filters, sorting and
+      incremental loading.
 
 ---
 
@@ -223,17 +247,21 @@ Z-report that balances.
       separated from other staff.
 - [x] Owner-configurable waiter tips (`enabled`, threshold, percent) computed
       from net sales and shown in the shift report.
-- [x] Kitchen role gets KDS + Shifts; housekeeping is limited to Shifts.
+- [x] Kitchen role gets KDS + Shifts; housekeeping gets Rooms + Shifts with
+      cleaning/delivery actions only.
 - [x] Dedicated Staff page for adding, editing, role changes and on-duty status;
       managers have no Settings navigation.
 - [x] Server-side route guard limits kitchen to KDS/shifts and housekeeping to
-      shifts; owners cannot clock in or out.
+      rooms, room orders, notifications and shifts; owners cannot clock in or out.
 - [x] Non-owner staff must have an open shift before any non-auth API route is
       allowed; the app shows a clock-in gate and returns to it after clock-out.
 - [x] Owner shift view is history/Z-report only; shift history and reports show
       clock-in and clock-out notes.
 - [x] Playwright E2E smoke: role navigation, Staff CRUD, Settings areas/tables,
       shift notes and the stock navigation toggle.
+- [x] Tablet/desktop control pass: 44px targets, 16px tablet inputs, shared
+      input/select/textarea styling, nav wrapping below 980px and bill-grid
+      collapse below 1180px to prevent horizontal overflow.
 
 ---
 

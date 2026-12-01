@@ -56,8 +56,9 @@ curl "http://localhost:4000/api/external/availability?check_in_date=2026-12-01&c
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Availability returns rooms that are not in maintenance and have no overlapping
-`booked` or `checked_in` booking.
+Availability returns rooms whose status is `available` and that have no
+overlapping `booked` or `checked_in` booking. Occupied, cleaning and maintenance
+rooms are never offered.
 
 ## Create a booking
 
@@ -70,6 +71,8 @@ curl -X POST http://localhost:4000/api/external/bookings \
     "guest_name": "Amina Yusuf",
     "guest_phone": "+254711222333",
     "guest_email": "amina@example.com",
+    "adults": 2,
+    "children": 0,
     "check_in_date": "2026-12-01",
     "check_out_date": "2026-12-03",
     "room_type_id": "01...",
@@ -83,6 +86,7 @@ curl -X POST http://localhost:4000/api/external/bookings \
   duplicate.
 - Provide either `room_id` (specific room) or `room_type_id` (allocate the first
   free room of that type). If neither is provided the request fails.
+- `adults` defaults to `1`; `children` defaults to `0`.
 - `rate_minor` defaults to the room type's `base_rate_minor`.
 - Dates are `YYYY-MM-DD`; check-out must be after check-in.
 - Money fields are integer minor units (KES cents).
@@ -97,6 +101,8 @@ Response (trimmed):
   "external_ref": "OTA-1001",
   "status": "booked",
   "guest_name": "Amina Yusuf",
+  "adults": 2,
+  "children": 0,
   "room_id": "01...",
   "room_number": "101",
   "room_type_name": "Standard",
