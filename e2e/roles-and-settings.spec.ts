@@ -275,6 +275,37 @@ test('tablet widths keep reservations and activity usable', async ({ page }) => 
   }
 });
 
+test('owner can create and edit a table reservation', async ({ page }) => {
+  await loginAs(page, 'owner');
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: 'Reservations' })
+    .click();
+  await page.locator('.reservation-filters input[type="date"]').fill('2027-01-15');
+  const form = page.locator('.reservation-form');
+  await form.getByPlaceholder('Guest name').fill('E2E Reservation');
+  await form.locator('input[type="date"]').fill('2027-01-15');
+  await form.locator('input[type="time"]').fill('20:00');
+  await page.getByRole('button', { name: 'Create reservation' }).click();
+  await expect(page.getByText('Reservation saved.')).toBeVisible();
+  const card = page.locator('.reservation-card').filter({
+    hasText: 'E2E Reservation',
+  });
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Edit reservation' }),
+  ).toBeVisible();
+  await form.getByPlaceholder('Guest name').fill('E2E Reservation Updated');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Reservation updated.')).toBeVisible();
+  await expect(
+    page.locator('.reservation-card').filter({
+      hasText: 'E2E Reservation Updated',
+    }),
+  ).toBeVisible();
+});
+
 test('stock toggle hides Stock from owner and manager', async ({ page }) => {
   await loginAs(page, 'owner');
   await page
@@ -295,6 +326,10 @@ test('stock toggle hides Stock from owner and manager', async ({ page }) => {
 test('registers the service worker and exposes an update check', async ({
   page,
 }) => {
+  const sw = await page.request.get('/sw.js');
+  expect(sw.headers()['cache-control']).toContain('no-cache');
+  const version = await page.request.get('/version.json');
+  expect(version.headers()['cache-control']).toContain('no-cache');
   await loginAs(page, 'owner');
   await page.waitForFunction(
     async () => Boolean(await navigator.serviceWorker.getRegistration()),
