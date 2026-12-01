@@ -171,6 +171,7 @@ test('role navigation follows kitchen, housekeeping and manager access', async (
   const managerNav = await navButtons(page);
   expect(managerNav).toContain('Staff');
   expect(managerNav).toContain('Stock');
+  expect(managerNav).toContain('Rooms');
   expect(managerNav).not.toContain('Settings');
 
   await loginAs(page, 'owner');
@@ -227,7 +228,7 @@ test('owner settings load areas and accept tables', async ({ page }) => {
     .getByRole('navigation', { name: 'Main' })
     .getByRole('button', { name: 'Settings' })
     .click();
-  await expect(page.getByText(/schema 21/)).toBeVisible();
+  await expect(page.getByText(/schema 23/)).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Danger zone' }),
   ).toBeVisible();
@@ -247,6 +248,31 @@ test('owner settings load areas and accept tables', async ({ page }) => {
   await page.getByLabel('Table name', { exact: true }).fill('T-E2E');
   await page.getByRole('button', { name: 'Add table' }).click();
   await expect(page.getByText('T-E2E', { exact: true })).toBeVisible();
+});
+
+test('tablet widths keep reservations and activity usable', async ({ page }) => {
+  await loginAs(page, 'owner');
+  for (const width of [768, 820, 834, 912, 1024, 1180]) {
+    await page.setViewportSize({ width, height: 1024 });
+    await page
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('button', { name: 'Reservations' })
+      .click();
+    await expect(
+      page.getByRole('heading', { name: 'Reservations', level: 1 }),
+    ).toBeVisible();
+    await page
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('button', { name: 'Activity' })
+      .click();
+    await expect(
+      page.getByRole('heading', { name: 'Activity', level: 1 }),
+    ).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(1);
+  }
 });
 
 test('stock toggle hides Stock from owner and manager', async ({ page }) => {
