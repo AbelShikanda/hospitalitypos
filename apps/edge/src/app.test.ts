@@ -3784,13 +3784,24 @@ describe("edge updates", () => {
     const events = (await audit.json()) as Array<{
       path: string;
       success: boolean;
+      entity_id: string | null;
+      details: string | null;
     }>;
-    expect(
-      events.some(
-        (event) =>
-          event.path === "/api/reservations" && event.success === true,
-      ),
-    ).toBe(true);
+    const createdEvent = events.find(
+      (event) => event.path === "/api/reservations" && event.success === true,
+    );
+    expect(createdEvent?.entity_id).toBe(reservation.id);
+    const updatedEvent = events.find(
+      (event) => event.path === `/api/reservations/${reservation.id}`,
+    );
+    expect(updatedEvent).toBeTruthy();
+    expect(JSON.parse(updatedEvent!.details!)).toMatchObject({
+      before: { status: "confirmed" },
+      after: { status: "seated" },
+      changes: {
+        status: { before: "confirmed", after: "seated" },
+      },
+    });
   });
 
   it("handles update windows that cross midnight", () => {

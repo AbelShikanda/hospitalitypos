@@ -363,6 +363,17 @@ export function createEdgeApp({
     const dist =
       webDist ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
 
+    app.use("/*", async (context, next) => {
+      await next();
+      const path = context.req.path;
+      context.header(
+        "Cache-Control",
+        path.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable"
+          : "no-cache, no-store, must-revalidate",
+      );
+    });
+
     app.use("/*", serveStatic({ root: dist }));
 
     app.get("*", async (context) => {
