@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   billTotals,
@@ -432,6 +432,8 @@ type BookingPayment = {
   method: string;
   amount_minor: number;
   reference: string | null;
+  notes: string | null;
+  created_by_name: string | null;
   created_at: string;
 };
 
@@ -443,6 +445,9 @@ type Booking = {
   guest_name: string;
   guest_phone: string | null;
   guest_email: string | null;
+  adults: number;
+  children: number;
+  source: string;
   check_in_date: string;
   check_out_date: string;
   status: string;
@@ -459,6 +464,77 @@ type Booking = {
   payments: BookingPayment[];
   checked_in_at: string | null;
   checked_out_at: string | null;
+  created_at: string;
+};
+
+type AvailabilityRoom = {
+  id: string;
+  room_type_id: string;
+  number: string;
+  floor: string | null;
+  status: string;
+  room_type_name: string;
+  base_rate_minor: number;
+  capacity: number;
+  beds: string;
+};
+
+type Reservation = {
+  id: string;
+  venue_id: string;
+  table_id: string | null;
+  table_name: string | null;
+  area_name: string | null;
+  guest_name: string;
+  guest_phone: string | null;
+  guest_email: string | null;
+  party_size: number;
+  reservation_date: string;
+  reservation_time: string;
+  status: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type AuditEvent = {
+  id: string;
+  venue_id: string | null;
+  user_id: string | null;
+  actor_name: string | null;
+  method: string;
+  path: string;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  status_code: number;
+  success: boolean;
+  details: string | null;
+  created_at: string;
+};
+
+type RoomOrder = {
+  id: string;
+  number: string;
+  status: string;
+  delivery_status: string | null;
+  total_minor: number;
+  guest_name: string;
+  room_number: string;
+  created_at: string;
+  items: Array<{ name: string; quantity: number; status: string }>;
+};
+
+type NotificationRow = {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  view: string | null;
+  read_at: string | null;
+  created_at: string;
 };
 
 type Phase = "loading" | "login" | "ready" | "offline";
@@ -466,6 +542,7 @@ type SystemState = "running" | "restarting" | "stopped";
 
 const NAV_ITEMS = [
   "Tables",
+  "Reservations",
   "Orders",
   "Bill",
   "Menu",
@@ -473,6 +550,7 @@ const NAV_ITEMS = [
   "Rooms",
   "Stock",
   "Reports",
+  "Activity",
   "Shifts",
   "Staff",
   "Feedback",
@@ -485,17 +563,28 @@ const ROLE_NAV: Record<Role, NavItem[]> = {
   owner: [...NAV_ITEMS],
   manager: [
     "Tables",
+    "Reservations",
     "Orders",
     "Bill",
     "Menu",
     "KDS",
+    "Rooms",
     "Stock",
     "Reports",
     "Shifts",
     "Staff",
     "Feedback",
   ],
-  cashier: ["Tables", "Orders", "Bill", "Menu", "KDS", "Rooms", "Shifts"],
+  cashier: [
+    "Tables",
+    "Reservations",
+    "Orders",
+    "Bill",
+    "Menu",
+    "KDS",
+    "Rooms",
+    "Shifts",
+  ],
   waiter: ["Tables", "Orders", "Bill", "Menu", "Shifts"],
   kitchen: ["KDS", "Shifts"],
   housekeeping: ["Rooms", "Shifts"],
@@ -570,6 +659,211 @@ function money(minor: number): string {
 
 function dateInput(date: Date): string {
   return date.toISOString().slice(0, 10);
+}
+
+function timeAgo(iso: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (seconds < 60) return "now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+function NotificationBell({
+  venueId,
+  enabled,
+  onNavigate,
+}: {
+  venueId: string;
+  enabled: boolean;
+  onNavigate: (view: string) => void;
+}) {
+  const [rows, setRows] = useState<NotificationRow[]>([]);
+  const [unread, setUnread] = useState(0);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!enabled || !venueId) {
+      setRows([]);
+      setUnread(0);
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      request<{ notifications: NotificationRow[]; unread_count: number }>(
+        `/api/notifications?venue_id=${encodeURIComponent(venueId)}&limit=20`,
+      )
+        .then((result) => {
+          if (cancelled) return;
+          setRows(result.notifications);
+          setUnread(result.unread_count);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const source = new EventSource(
+      `/api/notifications/events?venue_id=${encodeURIComponent(venueId)}`,
+    );
+    source.addEventListener("notification", (event) => {
+      if (cancelled) return;
+      try {
+        const notification = JSON.parse(
+          (event as MessageEvent).data,
+        ) as NotificationRow;
+        setRows((current) =>
+          current.some((row) => row.id === notification.id)
+            ? current
+            : [notification, ...current].slice(0, 20),
+        );
+        if (!notification.read_at) setUnread((current) => current + 1);
+      } catch {
+        // Ignore malformed events and keep the stream alive.
+      }
+    });
+    return () => {
+      cancelled = true;
+      source.close();
+    };
+  }, [enabled, venueId]);
+
+  async function openNotification(row: NotificationRow) {
+    if (!row.read_at) {
+      setRows((current) =>
+        current.map((entry) =>
+          entry.id === row.id
+            ? { ...entry, read_at: new Date().toISOString() }
+            : entry,
+        ),
+      );
+      setUnread((current) => Math.max(0, current - 1));
+      await request(`/api/notifications/${row.id}/read`, {
+        method: "POST",
+      }).catch(() => undefined);
+    }
+    setOpen(false);
+    if (row.view) onNavigate(row.view);
+  }
+
+  async function readAll() {
+    setRows((current) =>
+      current.map((entry) => ({
+        ...entry,
+        read_at: entry.read_at ?? new Date().toISOString(),
+      })),
+    );
+    setUnread(0);
+    await request(
+      `/api/notifications/read-all?venue_id=${encodeURIComponent(venueId)}`,
+      { method: "POST" },
+    ).catch(() => undefined);
+  }
+
+  if (!enabled) return null;
+
+  return (
+    <div className="notification-wrap">
+      <button
+        className="notification-button"
+        type="button"
+        aria-label="Notifications"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span aria-hidden="true">Bell</span>
+        {unread ? (
+          <span className="notification-count">{unread > 9 ? "9+" : unread}</span>
+        ) : null}
+      </button>
+      {open ? (
+        <div className="notification-panel">
+          <header>
+            <strong>Notifications</strong>
+            <div>
+              <button
+                className="link-button"
+                type="button"
+                disabled={!unread}
+                onClick={() => void readAll()}
+              >
+                Mark all read
+              </button>
+              <button
+                className="link-button"
+                type="button"
+                onClick={() => setOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+          </header>
+          {rows.length === 0 ? (
+            <p className="muted">No notifications yet.</p>
+          ) : (
+            <div className="notification-list">
+              {rows.map((row) => (
+                <button
+                  className={`notification-row ${row.read_at ? "" : "notification-row--unread"}`}
+                  key={row.id}
+                  type="button"
+                  onClick={() => void openNotification(row)}
+                >
+                  <span>
+                    <strong>{row.title}</strong>
+                    <small>{row.body}</small>
+                  </span>
+                  <time>{timeAgo(row.created_at)}</time>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RoomModal({
+  title,
+  subtitle,
+  onClose,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="modal-backdrop" role="presentation" onClick={onClose}>
+      <section
+        className="modal room-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="modal-head">
+          <div>
+            <span className="eyebrow">Guest folio</span>
+            <h2>{title}</h2>
+            {subtitle ? <p className="muted">{subtitle}</p> : null}
+          </div>
+          <button className="link-button" type="button" onClick={onClose}>
+            Close
+          </button>
+        </header>
+        <div className="modal-body">{children}</div>
+      </section>
+    </div>
+  );
 }
 
 function cartTotals(cart: CartLine[]) {
@@ -1164,6 +1458,7 @@ function OrderBuilder({
   const [pending, setPending] = useState<MenuItem | null>(null);
   const [existingOrder, setExistingOrder] = useState<Order | null>(null);
   const [targetKey, setTargetKey] = useState("");
+  const [liveFloor, setLiveFloor] = useState<Floor | null>(floor);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState<
@@ -1175,6 +1470,31 @@ function OrderBuilder({
   useEffect(() => {
     idempotencyKey.current = crypto.randomUUID();
   }, [cart]);
+
+  useEffect(() => {
+    setLiveFloor(floor);
+  }, [floor]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function refreshFloor() {
+      try {
+        const response = await apiFetch(
+          `/api/floor?venue_id=${encodeURIComponent(venueId)}`,
+          { credentials: "same-origin" },
+        );
+        if (!response.ok) throw new Error("floor failed");
+        const data = (await response.json()) as Floor;
+        if (!cancelled) setLiveFloor(data);
+      } catch {
+        if (!cancelled) setLiveFloor(floor);
+      }
+    }
+    void refreshFloor();
+    return () => {
+      cancelled = true;
+    };
+  }, [venueId, existingOrderId]);
 
   useEffect(() => {
     const orderId = existingOrderId;
@@ -1246,9 +1566,11 @@ function OrderBuilder({
     courseToSend === "all" || pendingCourses.includes(courseToSend)
       ? courseToSend
       : "all";
-  const freeTables = (floor?.areas.flatMap((area) => area.tables) ?? []).filter(
-    (entry) => entry.status === "free",
-  );
+  const freeTables = (
+    liveFloor?.areas.flatMap((area) => area.tables) ??
+    floor?.areas.flatMap((area) => area.tables) ??
+    []
+  ).filter((entry) => entry.status === "free" && entry.id !== table.id);
   const otherOrders = orders.filter(
     (order) =>
       order.id !== existingOrder?.id &&
@@ -1307,6 +1629,16 @@ function OrderBuilder({
     if (!existingOrder || !targetKey) return;
     const [kind, id] = targetKey.split(":");
     if (!id) return;
+    if (kind === "table") {
+      const target = freeTables.find((entry) => entry.id === id);
+      if (
+        !window.confirm(
+          `Move ${existingOrder.number} to ${target?.name ?? "the selected table"}? Items, payments and history stay on the same tab.`,
+        )
+      ) {
+        return;
+      }
+    }
     setError("");
     setSubmitting(kind === "table" ? "move" : "merge");
     try {
@@ -1530,7 +1862,11 @@ function OrderBuilder({
                 ? "Moving…"
                 : submitting === "merge"
                   ? "Merging…"
-                  : "Move / merge"}
+                  : targetKey.startsWith("table:")
+                    ? "Move to table"
+                    : targetKey.startsWith("tab:")
+                      ? "Merge tabs"
+                      : "Move / merge"}
             </button>
           </div>
           {!freeTables.length && !otherOrders.length ? (
@@ -2062,6 +2398,581 @@ function TablesView({ venueId }: { venueId: string }) {
       </section>
     </div>
   );
+}
+
+function ReservationsView({ venueId }: { venueId: string }) {
+  const [reservations, setReservations] = useState<Reservation[]>([]);
+  const [total, setTotal] = useState(0);
+  const [floor, setFloor] = useState<Floor | null>(null);
+  const [date, setDate] = useState(isoDay(0));
+  const [status, setStatus] = useState("active");
+  const [search, setSearch] = useState("");
+  const [guestName, setGuestName] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [partySize, setPartySize] = useState("2");
+  const [reservationDate, setReservationDate] = useState(isoDay(0));
+  const [reservationTime, setReservationTime] = useState("19:00");
+  const [tableId, setTableId] = useState("");
+  const [createStatus, setCreateStatus] = useState("reserved");
+  const [notes, setNotes] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [expandedId, setExpandedId] = useState("");
+
+  const loadReservations = useCallback(async () => {
+    setError("");
+    try {
+      const params = new URLSearchParams({ venue_id: venueId, limit: "100" });
+      if (date) params.set("date", date);
+      if (status !== "all") params.set("status", status);
+      if (search.trim()) params.set("search", search.trim());
+      const response = await apiFetch(`/api/reservations?${params.toString()}`, {
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw new Error("reservations failed");
+      setReservations((await response.json()) as Reservation[]);
+      setTotal(Number(response.headers.get("X-Total-Count") ?? 0));
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `Could not load reservations: ${cause.message}`
+          : "Could not load reservations.",
+      );
+    }
+  }, [date, search, status, venueId]);
+
+  useEffect(() => {
+    void loadReservations();
+  }, [loadReservations]);
+
+  useEffect(() => {
+    request<Floor>(`/api/floor?venue_id=${encodeURIComponent(venueId)}`)
+      .then(setFloor)
+      .catch(() => undefined);
+  }, [venueId]);
+
+  async function createReservation() {
+    if (!guestName.trim() || !reservationDate || !reservationTime) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request("/api/reservations", {
+        method: "POST",
+        body: JSON.stringify({
+          venue_id: venueId,
+          ...(tableId ? { table_id: tableId } : {}),
+          guest_name: guestName.trim(),
+          ...(guestPhone.trim() ? { guest_phone: guestPhone.trim() } : {}),
+          ...(guestEmail.trim() ? { guest_email: guestEmail.trim() } : {}),
+          party_size: Math.max(1, Number(partySize) || 1),
+          reservation_date: reservationDate,
+          reservation_time: reservationTime,
+          status: createStatus,
+          ...(notes.trim() ? { notes: notes.trim() } : {}),
+        }),
+      });
+      setGuestName("");
+      setGuestPhone("");
+      setGuestEmail("");
+      setPartySize("2");
+      setNotes("");
+      setNotice("Reservation saved.");
+      await loadReservations();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message === "reservation_conflict"
+            ? "That table already has a reservation close to this time."
+            : cause.message === "party_exceeds_table_capacity"
+              ? "The party is larger than the selected table."
+              : `Reservation failed: ${cause.message}`
+          : "Reservation failed.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateStatus(reservation: Reservation, next: string) {
+    setError("");
+    try {
+      await request(`/api/reservations/${reservation.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: next }),
+      });
+      setNotice(`${reservation.guest_name} marked ${next.replace("_", " ")}.`);
+      await loadReservations();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `Status update failed: ${cause.message}`
+          : "Status update failed.",
+      );
+    }
+  }
+
+  return (
+    <div className="workspace">
+      <header className="workspace-head">
+        <div>
+          <span className="eyebrow">Front of house</span>
+          <h1>Reservations</h1>
+          <p className="muted">
+            Book tables without occupying them. Reserved tables appear
+            distinctly on the floor plan.
+          </p>
+        </div>
+        <div className="workspace-stats">
+          <span>
+            <strong>{total}</strong> matching
+          </span>
+          <button className="theme-button" type="button" onClick={() => void loadReservations()}>
+            Refresh
+          </button>
+        </div>
+      </header>
+
+      {notice ? <div className="notice">{notice}</div> : null}
+      {error ? (
+        <p className="danger-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="bill-grid">
+        <section className="card bill-card">
+          <header className="area-head">
+            <h2>New reservation</h2>
+            <span>walk-in, phone or website</span>
+          </header>
+          <div className="reservation-form">
+            <label>
+              <span>Guest name</span>
+              <input
+                value={guestName}
+                onChange={(event) => setGuestName(event.target.value)}
+                placeholder="Guest name"
+              />
+            </label>
+            <label>
+              <span>Party size</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={partySize}
+                onChange={(event) => setPartySize(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Phone</span>
+              <input
+                value={guestPhone}
+                onChange={(event) => setGuestPhone(event.target.value)}
+                placeholder="Optional"
+              />
+            </label>
+            <label>
+              <span>Email</span>
+              <input
+                type="email"
+                value={guestEmail}
+                onChange={(event) => setGuestEmail(event.target.value)}
+                placeholder="Optional"
+              />
+            </label>
+            <label>
+              <span>Date</span>
+              <input
+                type="date"
+                value={reservationDate}
+                min={isoDay(0)}
+                onChange={(event) => setReservationDate(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Time</span>
+              <input
+                type="time"
+                value={reservationTime}
+                onChange={(event) => setReservationTime(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Table</span>
+              <select
+                value={tableId}
+                onChange={(event) => setTableId(event.target.value)}
+              >
+                <option value="">No table yet</option>
+                {floor?.areas.map((area) => (
+                  <optgroup key={area.id} label={area.name}>
+                    {area.tables.map((table) => (
+                      <option key={table.id} value={table.id}>
+                        {table.name} · {table.seats} seats
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Status</span>
+              <select
+                value={createStatus}
+                onChange={(event) => setCreateStatus(event.target.value)}
+              >
+                <option value="reserved">Reserved</option>
+                <option value="confirmed">Confirmed</option>
+              </select>
+            </label>
+            <label className="reservation-notes">
+              <span>Notes</span>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                placeholder="Occasion, accessibility, seating preference..."
+              />
+            </label>
+          </div>
+          <div className="builder-actions">
+            <button
+              className="btn-primary"
+              type="button"
+              disabled={busy || !guestName.trim()}
+              onClick={() => void createReservation()}
+            >
+              {busy ? "Saving..." : "Create reservation"}
+            </button>
+          </div>
+        </section>
+
+        <section className="card bill-card">
+          <header className="area-head">
+            <h2>Reservation book</h2>
+            <span>{reservations.length} shown</span>
+          </header>
+          <div className="booking-toolbar reservation-filters">
+            <label>
+              <span>Date</span>
+              <input
+                type="date"
+                value={date}
+                onChange={(event) => setDate(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Status</span>
+              <select
+                value={status}
+                onChange={(event) => setStatus(event.target.value)}
+              >
+                <option value="active">Active</option>
+                <option value="all">All</option>
+                <option value="reserved">Reserved</option>
+                <option value="confirmed">Confirmed</option>
+                <option value="arrived">Arrived</option>
+                <option value="seated">Seated</option>
+                <option value="cancelled">Cancelled</option>
+                <option value="no_show">No-show</option>
+                <option value="expired">Expired</option>
+              </select>
+            </label>
+            <label>
+              <span>Search</span>
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Guest, phone, table..."
+              />
+            </label>
+          </div>
+          {reservations.length === 0 ? (
+            <p className="muted">No reservations match this view.</p>
+          ) : (
+            <div className="reservation-list">
+              {reservations.map((reservation) => (
+                <article className="reservation-card" key={reservation.id}>
+                  <div className="reservation-card-head">
+                    <div>
+                      <strong>{reservation.guest_name}</strong>
+                      <span>
+                        {reservation.reservation_date} · {reservation.reservation_time} ·{" "}
+                        {reservation.party_size} guest
+                        {reservation.party_size === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    <span className={`status-badge status-badge--${reservation.status}`}>
+                      {reservation.status.replace("_", " ")}
+                    </span>
+                  </div>
+                  <div className="room-card-meta">
+                    <span>
+                      {reservation.table_name ?? "No table"}
+                      {reservation.area_name ? ` · ${reservation.area_name}` : ""}
+                    </span>
+                    {reservation.guest_phone ? <span>{reservation.guest_phone}</span> : null}
+                    {reservation.guest_email ? <span>{reservation.guest_email}</span> : null}
+                  </div>
+                  {reservation.notes ? <small>{reservation.notes}</small> : null}
+                  <div className="room-actions">
+                    {reservation.status === "reserved" ? (
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => void updateStatus(reservation, "confirmed")}
+                      >
+                        Confirm
+                      </button>
+                    ) : null}
+                    {["reserved", "confirmed"].includes(reservation.status) ? (
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => void updateStatus(reservation, "arrived")}
+                      >
+                        Arrived
+                      </button>
+                    ) : null}
+                    {["reserved", "confirmed", "arrived"].includes(reservation.status) ? (
+                      <button
+                        className="btn-primary"
+                        type="button"
+                        onClick={() => void updateStatus(reservation, "seated")}
+                      >
+                        Seat
+                      </button>
+                    ) : null}
+                    {["reserved", "confirmed", "arrived"].includes(reservation.status) ? (
+                      <>
+                        <button
+                          className="theme-button"
+                          type="button"
+                          onClick={() => void updateStatus(reservation, "no_show")}
+                        >
+                          No-show
+                        </button>
+                        <button
+                          className="btn-danger"
+                          type="button"
+                          onClick={() => void updateStatus(reservation, "cancelled")}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : null}
+                    <button
+                      className="theme-button"
+                      type="button"
+                      onClick={() =>
+                        setExpandedId(expandedId === reservation.id ? "" : reservation.id)
+                      }
+                    >
+                      {expandedId === reservation.id ? "Hide" : "Details"}
+                    </button>
+                  </div>
+                  {expandedId === reservation.id ? (
+                    <dl className="reservation-detail">
+                      <div>
+                        <dt>Reservation ID</dt>
+                        <dd>{reservation.id}</dd>
+                      </div>
+                      <div>
+                        <dt>Created</dt>
+                        <dd>{new Date(reservation.created_at).toLocaleString("en-KE")}</dd>
+                      </div>
+                      <div>
+                        <dt>Updated</dt>
+                        <dd>{new Date(reservation.updated_at).toLocaleString("en-KE")}</dd>
+                      </div>
+                    </dl>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function ActivityView({ venueId }: { venueId: string }) {
+  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [status, setStatus] = useState("all");
+  const [entityType, setEntityType] = useState("");
+  const [search, setSearch] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(
+    async (append = false) => {
+      setLoading(true);
+      setError("");
+      try {
+        const params = new URLSearchParams({
+          venue_id: venueId,
+          limit: "100",
+          offset: String(append ? events.length : 0),
+        });
+        if (from) params.set("from", from);
+        if (to) params.set("to", to);
+        if (status !== "all") params.set("status", status);
+        if (entityType) params.set("entity_type", entityType);
+        if (search.trim()) params.set("search", search.trim());
+        const response = await apiFetch(`/api/audit?${params.toString()}`, {
+          credentials: "same-origin",
+        });
+        if (!response.ok) throw new Error("audit failed");
+        const rows = (await response.json()) as AuditEvent[];
+        setEvents((current) => (append ? [...current, ...rows] : rows));
+        setTotal(Number(response.headers.get("X-Total-Count") ?? rows.length));
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? `Could not load activity: ${cause.message}`
+            : "Could not load activity.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [entityType, events.length, from, search, status, to, venueId],
+  );
+
+  useEffect(() => {
+    void load(false);
+  }, [from, to, status, entityType, search, venueId]);
+
+  return (
+    <div className="workspace">
+      <header className="workspace-head">
+        <div>
+          <span className="eyebrow">Controls</span>
+          <h1>Activity</h1>
+          <p className="muted">
+            Append-only audit history for orders, rooms, bookings, stock,
+            staff, settings and failed sensitive actions.
+          </p>
+        </div>
+        <div className="workspace-stats">
+          <span>
+            <strong>{events.length}</strong> of {total}
+          </span>
+          <button className="theme-button" type="button" onClick={() => void load(false)}>
+            Refresh
+          </button>
+        </div>
+      </header>
+
+      {error ? (
+        <p className="danger-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <section className="card bill-card">
+        <div className="booking-toolbar activity-filters">
+          <label>
+            <span>From</span>
+            <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+          </label>
+          <label>
+            <span>To</span>
+            <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+          </label>
+          <label>
+            <span>Result</span>
+            <select value={status} onChange={(event) => setStatus(event.target.value)}>
+              <option value="all">All</option>
+              <option value="success">Successful</option>
+              <option value="failed">Failed</option>
+            </select>
+          </label>
+          <label>
+            <span>Entity</span>
+            <select
+              value={entityType}
+              onChange={(event) => setEntityType(event.target.value)}
+            >
+              <option value="">All entities</option>
+              <option value="order">Orders</option>
+              <option value="booking">Bookings</option>
+              <option value="room">Rooms</option>
+              <option value="table">Tables</option>
+              <option value="menu">Menu</option>
+              <option value="stock">Stock</option>
+              <option value="staff">Staff</option>
+              <option value="shift">Shifts</option>
+              <option value="payment">Payments</option>
+              <option value="settings">Settings</option>
+              <option value="system">System</option>
+            </select>
+          </label>
+          <label>
+            <span>Search</span>
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Action, path or details..."
+            />
+          </label>
+        </div>
+
+        {events.length === 0 ? (
+          <p className="muted">{loading ? "Loading activity..." : "No activity for this filter."}</p>
+        ) : (
+          <div className="audit-list">
+            {events.map((event) => (
+              <details className="audit-row" key={event.id}>
+                <summary>
+                  <span className={`audit-dot audit-dot--${event.success ? "ok" : "failed"}`} />
+                  <span className="audit-summary">
+                    <strong>{event.action}</strong>
+                    <small>
+                      {event.actor_name ?? "System"} ·{" "}
+                      {new Date(event.created_at).toLocaleString("en-KE")} ·{" "}
+                      {event.status_code}
+                    </small>
+                  </span>
+                  <span className="audit-entity">
+                    {event.entity_type ?? "action"}
+                    {event.entity_id ? ` · ${event.entity_id}` : ""}
+                  </span>
+                </summary>
+                <pre>{formatAuditDetails(event.details)}</pre>
+              </details>
+            ))}
+          </div>
+        )}
+        {events.length < total ? (
+          <button
+            className="theme-button"
+            type="button"
+            disabled={loading}
+            onClick={() => void load(true)}
+          >
+            {loading ? "Loading..." : "Load more"}
+          </button>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+function formatAuditDetails(details: string | null) {
+  if (!details) return "No request details.";
+  try {
+    return JSON.stringify(JSON.parse(details), null, 2);
+  } catch {
+    return details;
+  }
 }
 
 function BillView({
@@ -2971,6 +3882,15 @@ function ShiftsView({
 }) {
   const [active, setActive] = useState<Shift | null>(null);
   const [history, setHistory] = useState<Shift[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [shiftFrom, setShiftFrom] = useState("");
+  const [shiftTo, setShiftTo] = useState("");
+  const [shiftStatus, setShiftStatus] = useState("all");
+  const [shiftStaff, setShiftStaff] = useState("");
+  const [shiftSearch, setShiftSearch] = useState("");
+  const [shiftSort, setShiftSort] = useState("date_desc");
+  const [staffOptions, setStaffOptions] = useState<Staff[]>([]);
   const [startingCash, setStartingCash] = useState("0");
   const [countedCash, setCountedCash] = useState("0");
   const [openNotes, setOpenNotes] = useState("");
@@ -2980,37 +3900,85 @@ function ShiftsView({
   const [error, setError] = useState("");
   const cashRole = ["owner", "manager", "cashier"].includes(role);
   const isOwner = role === "owner";
+  const historyLimit = 50;
+  const staffChoices = staffOptions.length
+    ? staffOptions
+    : Array.from(
+        new Map(
+          history.map((shift) => [
+            shift.user_id,
+            { id: shift.user_id, name: shift.user_name, role: shift.user_role as Role },
+          ]),
+        ).values(),
+      );
+
+  function historyUrl(offset: number) {
+    const params = new URLSearchParams({
+      venue_id: venueId,
+      limit: String(historyLimit),
+      offset: String(offset),
+      sort: shiftSort,
+    });
+    if (shiftFrom) params.set("from", shiftFrom);
+    if (shiftTo) params.set("to", shiftTo);
+    if (shiftStatus !== "all") params.set("status", shiftStatus);
+    if (shiftStaff) params.set("user_id", shiftStaff);
+    if (shiftSearch.trim()) params.set("search", shiftSearch.trim());
+    return `/api/shifts?${params.toString()}`;
+  }
+
+  async function loadHistory(append = false) {
+    setHistoryLoading(true);
+    try {
+      const response = await apiFetch(historyUrl(append ? history.length : 0), {
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw new Error("history failed");
+      const rows = (await response.json()) as Shift[];
+      setHistory((current) => (append ? [...current, ...rows] : rows));
+      setHistoryTotal(Number(response.headers.get("X-Total-Count") ?? rows.length));
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `Could not load shift history: ${cause.message}`
+          : "Could not load shift history.",
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
 
   async function refresh() {
-    const [activeResult, historyResult] = await Promise.allSettled([
-      request<Shift | null>(
+    setError("");
+    try {
+      const activeShift = await request<Shift | null>(
         `/api/shifts/active?venue_id=${encodeURIComponent(venueId)}`,
-      ),
-      request<Shift[]>(`/api/shifts?venue_id=${encodeURIComponent(venueId)}`),
-    ]);
-    if (activeResult.status === "fulfilled") {
-      setActive(activeResult.value);
-    }
-    if (historyResult.status === "fulfilled") {
-      setHistory(historyResult.value);
-    }
-    const issues: string[] = [];
-    if (activeResult.status === "rejected") {
-      issues.push(
-        `active shift: ${activeResult.reason instanceof Error ? activeResult.reason.message : "failed"}`,
+      );
+      setActive(activeShift);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `Could not load active shift: ${cause.message}`
+          : "Could not load active shift.",
       );
     }
-    if (historyResult.status === "rejected") {
-      issues.push(
-        `history: ${historyResult.reason instanceof Error ? historyResult.reason.message : "failed"}`,
-      );
-    }
-    setError(issues.length ? `Could not load shifts (${issues.join("; ")}).` : "");
+    await loadHistory(false);
   }
 
   useEffect(() => {
     void refresh();
   }, [venueId]);
+
+  useEffect(() => {
+    void loadHistory(false);
+  }, [venueId, shiftFrom, shiftTo, shiftStatus, shiftStaff, shiftSearch, shiftSort]);
+
+  useEffect(() => {
+    if (!["owner", "manager"].includes(role)) return;
+    request<Staff[]>("/api/staff")
+      .then(setStaffOptions)
+      .catch(() => undefined);
+  }, [role]);
 
   useEffect(
     () =>
@@ -3208,8 +4176,75 @@ function ShiftsView({
         <section className="card receipt-preview">
           <header className="area-head">
             <h2>Shift history</h2>
-            <span>{history.length} shifts</span>
+            <span>
+              {history.length} of {historyTotal} shifts
+            </span>
           </header>
+          <div className="booking-toolbar shift-history-filters">
+            <label>
+              <span>From</span>
+              <input
+                type="date"
+                value={shiftFrom}
+                max={shiftTo || undefined}
+                onChange={(event) => setShiftFrom(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>To</span>
+              <input
+                type="date"
+                value={shiftTo}
+                min={shiftFrom || undefined}
+                onChange={(event) => setShiftTo(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Staff</span>
+              <select
+                value={shiftStaff}
+                onChange={(event) => setShiftStaff(event.target.value)}
+              >
+                <option value="">All staff</option>
+                {staffChoices.map((staff) => (
+                  <option key={staff.id} value={staff.id}>
+                    {staff.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Status</span>
+              <select
+                value={shiftStatus}
+                onChange={(event) => setShiftStatus(event.target.value)}
+              >
+                <option value="all">All statuses</option>
+                <option value="open">Open</option>
+                <option value="closed">Closed</option>
+              </select>
+            </label>
+            <label>
+              <span>Search staff</span>
+              <input
+                value={shiftSearch}
+                onChange={(event) => setShiftSearch(event.target.value)}
+                placeholder="Name..."
+              />
+            </label>
+            <label>
+              <span>Sort</span>
+              <select
+                value={shiftSort}
+                onChange={(event) => setShiftSort(event.target.value)}
+              >
+                <option value="date_desc">Newest first</option>
+                <option value="date_asc">Oldest first</option>
+                <option value="staff">Staff name</option>
+                <option value="status">Status</option>
+              </select>
+            </label>
+          </div>
           <div className="split-list">
             {history.length === 0 ? (
               <p className="muted">No shifts yet.</p>
@@ -3248,6 +4283,16 @@ function ShiftsView({
               ))
             )}
           </div>
+          {history.length < historyTotal ? (
+            <button
+              className="theme-button"
+              type="button"
+              disabled={historyLoading}
+              onClick={() => void loadHistory(true)}
+            >
+              {historyLoading ? "Loading..." : "Load more shifts"}
+            </button>
+          ) : null}
         </section>
       </div>
 
@@ -4764,6 +5809,44 @@ function isoDay(offset = 0): string {
   return date.toISOString().slice(0, 10);
 }
 
+const ROOM_STATUS_LABELS: Record<string, string> = {
+  available: "Available",
+  occupied: "Occupied",
+  cleaning: "Cleaning",
+  maintenance: "Maintenance",
+};
+
+const BOOKING_STATUS_LABELS: Record<string, string> = {
+  booked: "Upcoming",
+  checked_in: "In house",
+  checked_out: "Checked out",
+  cancelled: "Cancelled",
+};
+
+const BOOKING_SOURCE_LABELS: Record<string, string> = {
+  manual: "Front desk",
+  walk_in: "Walk-in",
+  phone: "Phone",
+  website: "Website",
+  booking_com: "Booking.com",
+  other: "Other",
+};
+
+const DELIVERY_STATUS_LABELS: Record<string, string> = {
+  pending: "Preparing",
+  preparing: "Preparing",
+  ready: "Ready",
+  out_for_delivery: "Out for delivery",
+  delivered: "Delivered",
+};
+
+const ROOM_TRANSITIONS: Record<string, string[]> = {
+  available: ["cleaning", "maintenance"],
+  cleaning: ["available", "maintenance"],
+  maintenance: ["available"],
+  occupied: [],
+};
+
 function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -4771,6 +5854,8 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [stations, setStations] = useState<Station[]>([]);
   const [channels, setChannels] = useState<BookingChannel[]>([]);
+  const [roomOrders, setRoomOrders] = useState<RoomOrder[]>([]);
+  const [availableRooms, setAvailableRooms] = useState<AvailabilityRoom[]>([]);
   const [channelName, setChannelName] = useState("");
   const [channelToken, setChannelToken] = useState("");
   const [notice, setNotice] = useState("");
@@ -4792,6 +5877,10 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   const [bookingRoomId, setBookingRoomId] = useState("");
   const [guestName, setGuestName] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [adults, setAdults] = useState("1");
+  const [children, setChildren] = useState("0");
+  const [bookingSource, setBookingSource] = useState("manual");
   const [checkIn, setCheckIn] = useState(isoDay(0));
   const [checkOut, setCheckOut] = useState(isoDay(1));
   const [bookingRate, setBookingRate] = useState("0");
@@ -4804,22 +5893,32 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   const [paymentAmount, setPaymentAmount] = useState("0");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [paymentRef, setPaymentRef] = useState("");
+  const [paymentNotes, setPaymentNotes] = useState("");
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [folioBookingId, setFolioBookingId] = useState("");
+  const [expandedBookingId, setExpandedBookingId] = useState("");
+  const [roomSearch, setRoomSearch] = useState("");
+  const [roomStatusFilter, setRoomStatusFilter] = useState("all");
+  const [floorFilter, setFloorFilter] = useState("all");
+  const [bookingTab, setBookingTab] = useState<
+    "active" | "upcoming" | "history" | "all"
+  >("active");
+  const [bookingSearch, setBookingSearch] = useState("");
+  const [bookingSort, setBookingSort] = useState("check_in");
+  const bookingFormRef = useRef<HTMLElement | null>(null);
 
   const canBook = ["owner", "manager", "cashier"].includes(role);
   const canManageRooms = role === "owner";
   const isHousekeeping = role === "housekeeping";
-  const kitchenStationIds = stations
-    .filter((station) => station.type === "kitchen")
-    .map((station) => station.id);
-  const kitchenItems =
+  const canSeeOrders = canBook || isHousekeeping;
+  const canManageRoomStatus = ["owner", "manager", "housekeeping"].includes(
+    role,
+  );
+  const stationsById = new Map(stations.map((station) => [station.id, station]));
+  const serviceMenuItems =
     menu?.categories
       .flatMap((category) => category.items)
-      .filter(
-        (item) =>
-          item.is_available &&
-          item.station_id !== null &&
-          kitchenStationIds.includes(item.station_id),
-      ) ?? [];
+      .filter((item) => item.is_available && item.station_id !== null) ?? [];
 
   async function refresh() {
     try {
@@ -4830,21 +5929,33 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
         menuData,
         stationData,
         channelData,
+        orderData,
       ] = await Promise.all([
-        request<RoomType[]>(
-          `/api/room-types?venue_id=${encodeURIComponent(venueId)}`,
-        ),
+        canBook
+          ? request<RoomType[]>(
+              `/api/room-types?venue_id=${encodeURIComponent(venueId)}`,
+            )
+          : Promise.resolve([]),
         request<Room[]>(`/api/rooms?venue_id=${encodeURIComponent(venueId)}`),
         request<Booking[]>(
           `/api/bookings?venue_id=${encodeURIComponent(venueId)}`,
         ),
-        request<Menu>(`/api/menu?venue_id=${encodeURIComponent(venueId)}`),
-        request<Station[]>(
-          `/api/stations?venue_id=${encodeURIComponent(venueId)}`,
-        ),
+        canBook
+          ? request<Menu>(`/api/menu?venue_id=${encodeURIComponent(venueId)}`)
+          : Promise.resolve(null),
+        canBook
+          ? request<Station[]>(
+              `/api/stations?venue_id=${encodeURIComponent(venueId)}`,
+            )
+          : Promise.resolve([]),
         role === "owner"
           ? request<BookingChannel[]>(
               `/api/booking-channels?venue_id=${encodeURIComponent(venueId)}`,
+            )
+          : Promise.resolve([]),
+        canSeeOrders
+          ? request<RoomOrder[]>(
+              `/api/room-orders?venue_id=${encodeURIComponent(venueId)}`,
             )
           : Promise.resolve([]),
       ]);
@@ -4854,15 +5965,8 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
       setMenu(menuData);
       setStations(stationData);
       setChannels(channelData);
+      setRoomOrders(orderData);
       setRoomTypeId((current) => current || typeData[0]?.id || "");
-      setBookingRoomId((current) => {
-        const next = current || roomData[0]?.id || "";
-        if (!current) {
-          const room = roomData.find((entry) => entry.id === next);
-          if (room) setBookingRate((room.base_rate_minor / 100).toFixed(2));
-        }
-        return next;
-      });
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -4875,6 +5979,33 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   useEffect(() => {
     void refresh();
   }, [venueId]);
+
+  useEffect(() => {
+    if (!canBook || !venueId || checkOut <= checkIn) {
+      setAvailableRooms([]);
+      return;
+    }
+    let cancelled = false;
+    request<AvailabilityRoom[]>(
+      `/api/rooms/availability?venue_id=${encodeURIComponent(venueId)}&check_in_date=${encodeURIComponent(checkIn)}&check_out_date=${encodeURIComponent(checkOut)}`,
+    )
+      .then((data) => {
+        if (cancelled) return;
+        setAvailableRooms(data);
+        setBookingRoomId((current) => {
+          if (data.some((room) => room.id === current)) return current;
+          const next = data[0];
+          if (next) setBookingRate((next.base_rate_minor / 100).toFixed(2));
+          return next?.id ?? "";
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableRooms([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canBook, venueId, checkIn, checkOut, rooms]);
 
   async function createRoomType() {
     if (!typeName.trim()) return;
@@ -5005,13 +6136,21 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   }
 
   async function setRoomStatus(room: Room, status: string) {
+    if (
+      status === "maintenance" &&
+      !window.confirm(`Mark room ${room.number} out of service?`)
+    ) {
+      return;
+    }
     setError("");
     try {
       await request(`/api/rooms/${room.id}`, {
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
-      setNotice(`Room ${room.number} marked ${status}.`);
+      setNotice(
+        `Room ${room.number} marked ${ROOM_STATUS_LABELS[status] ?? status}.`,
+      );
       await refresh();
     } catch (cause) {
       setError(
@@ -5024,8 +6163,21 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
 
   function selectBookingRoom(id: string) {
     setBookingRoomId(id);
-    const room = rooms.find((entry) => entry.id === id);
+    const room = availableRooms.find((entry) => entry.id === id);
     if (room) setBookingRate((room.base_rate_minor / 100).toFixed(2));
+  }
+
+  function startBooking(room?: Room) {
+    if (room) {
+      setBookingRoomId(room.id);
+      setBookingRate((room.base_rate_minor / 100).toFixed(2));
+    }
+    window.setTimeout(() => {
+      bookingFormRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 0);
   }
 
   async function createBooking() {
@@ -5039,6 +6191,10 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
           room_id: bookingRoomId,
           guest_name: guestName.trim(),
           ...(guestPhone.trim() ? { guest_phone: guestPhone.trim() } : {}),
+          ...(guestEmail.trim() ? { guest_email: guestEmail.trim() } : {}),
+          adults: Math.max(1, Number(adults) || 1),
+          children: Math.max(0, Number(children) || 0),
+          source: bookingSource,
           check_in_date: checkIn,
           check_out_date: checkOut,
           rate_minor: toMinor(Number(bookingRate) || 0),
@@ -5048,6 +6204,10 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
       });
       setGuestName("");
       setGuestPhone("");
+      setGuestEmail("");
+      setAdults("1");
+      setChildren("0");
+      setBookingSource("manual");
       setDeposit("0");
       setBookingNotes("");
       setNotice("Booking created.");
@@ -5055,7 +6215,9 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? `Booking failed: ${cause.message}`
+          ? cause.message === "room_unavailable"
+            ? "That room is not available for the selected dates."
+            : `Booking failed: ${cause.message}`
           : "Booking failed.",
       );
     }
@@ -5075,7 +6237,7 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
         action === "check-in"
           ? `${booking.guest_name} checked in.`
           : action === "check-out"
-            ? `${booking.guest_name} checked out.`
+            ? `${booking.guest_name} checked out. Room is now cleaning.`
             : "Booking cancelled.",
       );
       await refresh();
@@ -5090,10 +6252,30 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
     }
   }
 
-  async function addPayment(booking: Booking) {
+  function openPayment(booking: Booking) {
+    setPaymentBookingId(booking.id);
+    setPaymentAmount(Math.max(0, booking.balance_minor / 100).toFixed(2));
+    setPaymentMethod("cash");
+    setPaymentRef("");
+    setPaymentNotes("");
+  }
+
+  async function addPayment() {
+    const booking = bookings.find((entry) => entry.id === paymentBookingId);
+    if (!booking) return;
     const amount = toMinor(Number(paymentAmount) || 0);
-    if (amount <= 0) return;
+    if (amount <= 0) {
+      setError("Enter a payment amount greater than zero.");
+      return;
+    }
+    if (amount > booking.balance_minor) {
+      setError(
+        `Payment cannot exceed the outstanding balance of ${money(booking.balance_minor)}.`,
+      );
+      return;
+    }
     setError("");
+    setPaymentBusy(true);
     try {
       await request(`/api/bookings/${booking.id}/payments`, {
         method: "POST",
@@ -5101,10 +6283,11 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
           method: paymentMethod,
           amount_minor: amount,
           ...(paymentRef.trim() ? { reference: paymentRef.trim() } : {}),
+          ...(paymentNotes.trim() ? { notes: paymentNotes.trim() } : {}),
+          idempotency_key: crypto.randomUUID(),
         }),
       });
       setPaymentBookingId("");
-      setPaymentRef("");
       setNotice("Payment recorded.");
       await refresh();
     } catch (cause) {
@@ -5113,6 +6296,8 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
           ? `Payment failed: ${cause.message}`
           : "Payment failed.",
       );
+    } finally {
+      setPaymentBusy(false);
     }
   }
 
@@ -5148,9 +6333,138 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
     }
   }
 
+  async function markDelivery(order: RoomOrder, status: string) {
+    setError("");
+    try {
+      await request(`/api/orders/${order.id}/delivery`, {
+        method: "POST",
+        body: JSON.stringify({
+          status,
+          idempotency_key: crypto.randomUUID(),
+        }),
+      });
+      setNotice(
+        `${order.number} marked ${DELIVERY_STATUS_LABELS[status] ?? status}.`,
+      );
+      await refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `Delivery update failed: ${cause.message}`
+          : "Delivery update failed.",
+      );
+    }
+  }
+
+  const today = isoDay(0);
   const activeBookings = bookings.filter((booking) =>
     ["booked", "checked_in"].includes(booking.status),
   );
+  const inHouse = bookings.filter((booking) => booking.status === "checked_in");
+  const arrivals = bookings.filter(
+    (booking) => booking.status === "booked" && booking.check_in_date === today,
+  );
+  const departures = bookings.filter(
+    (booking) =>
+      booking.status === "checked_in" && booking.check_out_date === today,
+  );
+  const outstanding = activeBookings.reduce(
+    (sum, booking) => sum + Math.max(0, booking.balance_minor),
+    0,
+  );
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      available: 0,
+      occupied: 0,
+      cleaning: 0,
+      maintenance: 0,
+    };
+    for (const room of rooms) {
+      counts[room.status] = (counts[room.status] ?? 0) + 1;
+    }
+    return counts;
+  }, [rooms]);
+  const floors = useMemo(
+    () =>
+      [...new Set(rooms.map((room) => room.floor).filter(Boolean))] as string[],
+    [rooms],
+  );
+  const filteredRooms = rooms.filter((room) => {
+    if (roomStatusFilter !== "all" && room.status !== roomStatusFilter) {
+      return false;
+    }
+    if (floorFilter !== "all" && (room.floor ?? "") !== floorFilter) {
+      return false;
+    }
+    const term = roomSearch.trim().toLowerCase();
+    if (!term) return true;
+    const booking = bookings.find(
+      (entry) =>
+        entry.room_id === room.id &&
+        ["booked", "checked_in"].includes(entry.status),
+    );
+    return [
+      room.number,
+      room.room_type_name,
+      room.floor ?? "",
+      booking?.guest_name ?? "",
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(term);
+  });
+  const tabBookings = bookings.filter((booking) => {
+    if (bookingTab === "active") return booking.status === "checked_in";
+    if (bookingTab === "upcoming") return booking.status === "booked";
+    if (bookingTab === "history") {
+      return ["checked_out", "cancelled"].includes(booking.status);
+    }
+    return true;
+  });
+  const filteredBookings = [...tabBookings]
+    .filter((booking) => {
+      const term = bookingSearch.trim().toLowerCase();
+      if (!term) return true;
+      return [
+        booking.guest_name,
+        booking.room_number,
+        booking.guest_phone ?? "",
+        booking.source,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(term);
+    })
+    .sort((left, right) => {
+      if (bookingSort === "guest") {
+        return left.guest_name.localeCompare(right.guest_name);
+      }
+      if (bookingSort === "balance") {
+        return right.balance_minor - left.balance_minor;
+      }
+      if (bookingSort === "created") {
+        return right.created_at.localeCompare(left.created_at);
+      }
+      return left.check_in_date.localeCompare(right.check_in_date);
+    });
+  const tabCounts = {
+    active: inHouse.length,
+    upcoming: bookings.filter((booking) => booking.status === "booked").length,
+    history: bookings.filter((booking) =>
+      ["checked_out", "cancelled"].includes(booking.status),
+    ).length,
+    all: bookings.length,
+  };
+  const formNights = Math.max(
+    0,
+    Math.round(
+      (new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 86_400_000,
+    ),
+  );
+  const folioBooking =
+    bookings.find((booking) => booking.id === folioBookingId) ?? null;
+  const paymentBooking =
+    bookings.find((booking) => booking.id === paymentBookingId) ?? null;
 
   return (
     <div className="workspace">
@@ -5160,442 +6474,374 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
           <h1>Rooms</h1>
           <p className="muted">
             {canBook
-              ? "Manage rooms, bookings, guest folios and room-service orders."
-              : "Housekeeping can review rooms and update cleaning status."}
+              ? "Manage rooms, bookings, guest folios and room-service delivery."
+              : "Review every room, clear departures and deliver room-service orders."}
           </p>
+        </div>
+        <div className="workspace-stats">
+          <span>
+            <strong>{inHouse.length}</strong> in house
+          </span>
+          <span>
+            <strong>{statusCounts.available ?? 0}</strong> ready
+          </span>
+          <span>
+            <strong>{money(outstanding)}</strong> outstanding
+          </span>
         </div>
       </header>
 
       {notice ? <div className="notice">{notice}</div> : null}
       {error ? <p className="login-error">{error}</p> : null}
 
-      {canManageRooms ? (
-        <div className="bill-grid">
-          <section className="card bill-card">
-            <header className="area-head">
-              <h2>Room types</h2>
-              <span>owner</span>
-            </header>
-            <div className="bill-controls">
-              <label>
-                <span>Name</span>
-                <input
-                  value={typeName}
-                  onChange={(event) => setTypeName(event.target.value)}
-                  placeholder="Standard, Ensuite..."
-                />
-              </label>
-              <label>
-                <span>Nightly rate (KES)</span>
-                <input
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  value={typeRate}
-                  onChange={(event) => setTypeRate(event.target.value)}
-                />
-              </label>
-              <label>
-                <span>Capacity</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={typeCapacity}
-                  onChange={(event) => setTypeCapacity(event.target.value)}
-                />
-              </label>
-              <label>
-                <span>Beds</span>
-                <input
-                  value={typeBeds}
-                  onChange={(event) => setTypeBeds(event.target.value)}
-                />
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={typeKitchen}
-                  onChange={(event) => setTypeKitchen(event.target.checked)}
-                />
-                <span>Kitchen</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={typeBathroom}
-                  onChange={(event) => setTypeBathroom(event.target.checked)}
-                />
-                <span>Bathroom</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={typeWifi}
-                  onChange={(event) => setTypeWifi(event.target.checked)}
-                />
-                <span>Wi-Fi</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={typeTv}
-                  onChange={(event) => setTypeTv(event.target.checked)}
-                />
-                <span>TV</span>
-              </label>
-              <button
-                className="theme-button"
-                type="button"
-                disabled={!typeName.trim()}
-                onClick={() => void createRoomType()}
-              >
-                Add room type
-              </button>
-            </div>
-            <div className="category-admin-list">
-              {roomTypes.map((type) => (
-                <div key={type.id}>
-                  <span>
-                    {type.name} · {money(type.base_rate_minor)} · {type.beds}
-                  </span>
-                  <button
-                    className="theme-button"
-                    type="button"
-                    onClick={() => void removeRoomType(type)}
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="card bill-card">
-            <header className="area-head">
-              <h2>Booking API</h2>
-              <span>owner</span>
-            </header>
-            <p className="muted">
-              Issue a bearer token for a channel, then send external bookings
-              with <code>Authorization: Bearer &lt;token&gt;</code>.
-            </p>
-            <div className="bill-controls">
-              <label>
-                <span>Channel name</span>
-                <input
-                  value={channelName}
-                  onChange={(event) => setChannelName(event.target.value)}
-                  placeholder="Website, Booking.com..."
-                />
-              </label>
-              <button
-                className="theme-button"
-                type="button"
-                disabled={!channelName.trim()}
-                onClick={() => void createChannel()}
-              >
-                Create token
-              </button>
-            </div>
-            {channelToken ? (
-              <p className="muted">
-                New token: <code className="token-value">{channelToken}</code>
-              </p>
-            ) : null}
-            <div className="category-admin-list">
-              {channels.map((channel) => (
-                <div key={channel.id}>
-                  <span>
-                    {channel.name} · {channel.is_active ? "active" : "revoked"}
-                    {channel.last_used_at ? " · used" : ""}
-                  </span>
-                  <button
-                    className="theme-button"
-                    type="button"
-                    disabled={!channel.is_active}
-                    onClick={() => void revokeChannel(channel)}
-                  >
-                    Revoke
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="card bill-card">
-            <header className="area-head">
-              <h2>Add room</h2>
-              <span>owner</span>
-            </header>
-            <div className="bill-controls">
-              <label>
-                <span>Room type</span>
-                <select
-                  value={roomTypeId}
-                  onChange={(event) => setRoomTypeId(event.target.value)}
-                >
-                  {roomTypes.map((type) => (
-                    <option key={type.id} value={type.id}>
-                      {type.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Room number</span>
-                <input
-                  value={roomNumber}
-                  onChange={(event) => setRoomNumber(event.target.value)}
-                  placeholder="101"
-                />
-              </label>
-              <label>
-                <span>Floor</span>
-                <input
-                  value={roomFloor}
-                  onChange={(event) => setRoomFloor(event.target.value)}
-                  placeholder="Ground"
-                />
-              </label>
-              <button
-                className="theme-button"
-                type="button"
-                disabled={!roomTypeId || !roomNumber.trim()}
-                onClick={() => void createRoom()}
-              >
-                Add room
-              </button>
-            </div>
-          </section>
+      <section className="room-summary-grid" aria-label="Daily operations">
+        <div className="summary-card summary-card--available">
+          <span>Available</span>
+          <strong>{statusCounts.available ?? 0}</strong>
+          <small>Ready to sell</small>
         </div>
+        <div className="summary-card summary-card--occupied">
+          <span>Occupied</span>
+          <strong>{statusCounts.occupied ?? 0}</strong>
+          <small>Guests in house</small>
+        </div>
+        <div className="summary-card summary-card--cleaning">
+          <span>Cleaning</span>
+          <strong>{statusCounts.cleaning ?? 0}</strong>
+          <small>Awaiting housekeeping</small>
+        </div>
+        <div className="summary-card summary-card--maintenance">
+          <span>Maintenance</span>
+          <strong>{statusCounts.maintenance ?? 0}</strong>
+          <small>Out of service</small>
+        </div>
+        <div className="summary-card">
+          <span>Arrivals</span>
+          <strong>{arrivals.length}</strong>
+          <small>Due today</small>
+        </div>
+        <div className="summary-card">
+          <span>Departures</span>
+          <strong>{departures.length}</strong>
+          <small>Due today</small>
+        </div>
+      </section>
+
+      {canManageRooms ? (
+        <>
+          <div className="section-separator" role="separator">
+            <span>Accommodation setup</span>
+          </div>
+          <div className="bill-grid">
+            <section className="card bill-card">
+              <header className="area-head">
+                <h2>Room types</h2>
+                <span>owner</span>
+              </header>
+              <div className="bill-controls">
+                <label>
+                  <span>Name</span>
+                  <input
+                    value={typeName}
+                    onChange={(event) => setTypeName(event.target.value)}
+                    placeholder="Standard, Ensuite..."
+                  />
+                </label>
+                <label>
+                  <span>Nightly rate (KES)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    value={typeRate}
+                    onChange={(event) => setTypeRate(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>Capacity</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={typeCapacity}
+                    onChange={(event) => setTypeCapacity(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>Beds</span>
+                  <input
+                    value={typeBeds}
+                    onChange={(event) => setTypeBeds(event.target.value)}
+                  />
+                </label>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={typeKitchen}
+                    onChange={(event) => setTypeKitchen(event.target.checked)}
+                  />
+                  <span>Kitchen</span>
+                </label>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={typeBathroom}
+                    onChange={(event) => setTypeBathroom(event.target.checked)}
+                  />
+                  <span>Bathroom</span>
+                </label>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={typeWifi}
+                    onChange={(event) => setTypeWifi(event.target.checked)}
+                  />
+                  <span>Wi-Fi</span>
+                </label>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={typeTv}
+                    onChange={(event) => setTypeTv(event.target.checked)}
+                  />
+                  <span>TV</span>
+                </label>
+                <button
+                  className="theme-button"
+                  type="button"
+                  disabled={!typeName.trim()}
+                  onClick={() => void createRoomType()}
+                >
+                  Add room type
+                </button>
+              </div>
+              <div className="category-admin-list">
+                {roomTypes.map((type) => (
+                  <div key={type.id}>
+                    <span>
+                      {type.name} · {money(type.base_rate_minor)} · {type.beds}
+                    </span>
+                    <button
+                      className="theme-button"
+                      type="button"
+                      onClick={() => void removeRoomType(type)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="card bill-card">
+              <header className="area-head">
+                <h2>Booking API</h2>
+                <span>owner</span>
+              </header>
+              <p className="muted">
+                Issue a bearer token for a channel, then send external bookings
+                with <code>Authorization: Bearer &lt;token&gt;</code>.
+              </p>
+              <div className="bill-controls">
+                <label>
+                  <span>Channel name</span>
+                  <input
+                    value={channelName}
+                    onChange={(event) => setChannelName(event.target.value)}
+                    placeholder="Website, Booking.com..."
+                  />
+                </label>
+                <button
+                  className="theme-button"
+                  type="button"
+                  disabled={!channelName.trim()}
+                  onClick={() => void createChannel()}
+                >
+                  Create token
+                </button>
+              </div>
+              {channelToken ? (
+                <p className="muted">
+                  New token:{" "}
+                  <code className="token-value">{channelToken}</code>
+                </p>
+              ) : null}
+              <div className="category-admin-list">
+                {channels.map((channel) => (
+                  <div key={channel.id}>
+                    <span>
+                      {channel.name} ·{" "}
+                      {channel.is_active ? "active" : "revoked"}
+                      {channel.last_used_at ? " · used" : ""}
+                    </span>
+                    <button
+                      className="theme-button"
+                      type="button"
+                      disabled={!channel.is_active}
+                      onClick={() => void revokeChannel(channel)}
+                    >
+                      Revoke
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="card bill-card">
+              <header className="area-head">
+                <h2>Add room</h2>
+                <span>owner</span>
+              </header>
+              <div className="bill-controls">
+                <label>
+                  <span>Room type</span>
+                  <select
+                    value={roomTypeId}
+                    onChange={(event) => setRoomTypeId(event.target.value)}
+                  >
+                    {roomTypes.map((type) => (
+                      <option key={type.id} value={type.id}>
+                        {type.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>Room number</span>
+                  <input
+                    value={roomNumber}
+                    onChange={(event) => setRoomNumber(event.target.value)}
+                    placeholder="101"
+                  />
+                </label>
+                <label>
+                  <span>Floor</span>
+                  <input
+                    value={roomFloor}
+                    onChange={(event) => setRoomFloor(event.target.value)}
+                    placeholder="Ground"
+                  />
+                </label>
+                <button
+                  className="theme-button"
+                  type="button"
+                  disabled={!roomTypeId || !roomNumber.trim()}
+                  onClick={() => void createRoom()}
+                >
+                  Add room
+                </button>
+              </div>
+            </section>
+          </div>
+        </>
       ) : null}
 
       <section className="card bill-card">
         <header className="area-head">
           <h2>Room status</h2>
-          <span>{rooms.length} rooms</span>
+          <span>
+            {filteredRooms.length} of {rooms.length} rooms
+          </span>
         </header>
-        {rooms.length === 0 ? (
-          <p className="muted">No rooms yet.</p>
+        <div className="room-filters">
+          <label>
+            <span>Search</span>
+            <input
+              value={roomSearch}
+              onChange={(event) => setRoomSearch(event.target.value)}
+              placeholder="Room, guest, type..."
+            />
+          </label>
+          <label>
+            <span>Status</span>
+            <select
+              value={roomStatusFilter}
+              onChange={(event) => setRoomStatusFilter(event.target.value)}
+            >
+              <option value="all">All statuses</option>
+              {Object.entries(ROOM_STATUS_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Floor</span>
+            <select
+              value={floorFilter}
+              onChange={(event) => setFloorFilter(event.target.value)}
+            >
+              <option value="all">All floors</option>
+              {floors.map((floor) => (
+                <option key={floor} value={floor}>
+                  {floor}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {filteredRooms.length === 0 ? (
+          <p className="muted">No rooms match these filters.</p>
         ) : (
           <div className="room-grid">
-            {rooms.map((room) => {
+            {filteredRooms.map((room) => {
               const booking = activeBookings.find(
                 (entry) => entry.room_id === room.id,
               );
               return (
-                <div className={`room-card room-card--${room.status}`} key={room.id}>
+                <article
+                  className={`room-card room-card--${room.status}`}
+                  key={room.id}
+                >
                   <div className="room-card-head">
-                    <strong>{room.number}</strong>
-                    <span>{room.status}</span>
+                    <div>
+                      <strong>Room {room.number}</strong>
+                      <small>
+                        {room.room_type_name}
+                        {room.floor ? ` · ${room.floor}` : ""}
+                      </small>
+                    </div>
+                    <span className={`status-badge status-badge--${room.status}`}>
+                      {ROOM_STATUS_LABELS[room.status] ?? room.status}
+                    </span>
                   </div>
-                  <small>
-                    {room.room_type_name}
-                    {room.floor ? ` · ${room.floor}` : ""}
-                  </small>
-                  <small>
-                    {room.beds} · sleeps {room.capacity}
-                  </small>
+                  <div className="room-card-meta">
+                    <span>{room.beds}</span>
+                    <span>Sleeps {room.capacity}</span>
+                    <span>{money(room.base_rate_minor)}/night</span>
+                  </div>
                   {booking ? (
-                    <small>
-                      {booking.guest_name} · {booking.check_in_date} to{" "}
-                      {booking.check_out_date}
-                    </small>
-                  ) : null}
-                  {room.status !== "occupied" ? (
-                    <div className="room-actions">
-                      {isHousekeeping || canBook ? (
-                        <>
-                          <button
-                            className="theme-button"
-                            type="button"
-                            onClick={() => void setRoomStatus(room, "available")}
-                          >
-                            Available
-                          </button>
-                          <button
-                            className="theme-button"
-                            type="button"
-                            onClick={() => void setRoomStatus(room, "cleaning")}
-                          >
-                            Cleaning
-                          </button>
-                          <button
-                            className="theme-button"
-                            type="button"
-                            onClick={() =>
-                              void setRoomStatus(room, "maintenance")
-                            }
-                          >
-                            Maintenance
-                          </button>
-                        </>
-                      ) : null}
-                      {canManageRooms ? (
-                        <button
-                          className="theme-button"
-                          type="button"
-                          onClick={() => void removeRoom(room)}
-                        >
-                          Remove
-                        </button>
-                      ) : null}
+                    <div className="room-guest">
+                      <span>
+                        {room.status === "occupied" ? "In room" : "Next guest"}
+                      </span>
+                      <strong>{booking.guest_name}</strong>
+                      <small>
+                        {booking.check_in_date} to {booking.check_out_date}
+                      </small>
                     </div>
                   ) : null}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {canBook ? (
-        <section className="card bill-card">
-          <header className="area-head">
-            <h2>New booking</h2>
-            <span>manual</span>
-          </header>
-          <div className="bill-controls">
-            <label>
-              <span>Room</span>
-              <select
-                value={bookingRoomId}
-                onChange={(event) => selectBookingRoom(event.target.value)}
-              >
-                {rooms
-                  .filter((room) => room.status !== "maintenance")
-                  .map((room) => (
-                    <option key={room.id} value={room.id}>
-                      {room.number} · {room.room_type_name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label>
-              <span>Guest name</span>
-              <input
-                value={guestName}
-                onChange={(event) => setGuestName(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Phone</span>
-              <input
-                value={guestPhone}
-                onChange={(event) => setGuestPhone(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Check-in</span>
-              <input
-                type="date"
-                value={checkIn}
-                onChange={(event) => setCheckIn(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Check-out</span>
-              <input
-                type="date"
-                value={checkOut}
-                onChange={(event) => setCheckOut(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Nightly rate (KES)</span>
-              <input
-                type="number"
-                min={0}
-                step={0.01}
-                value={bookingRate}
-                onChange={(event) => setBookingRate(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Deposit (KES)</span>
-              <input
-                type="number"
-                min={0}
-                step={0.01}
-                value={deposit}
-                onChange={(event) => setDeposit(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Notes</span>
-              <input
-                value={bookingNotes}
-                onChange={(event) => setBookingNotes(event.target.value)}
-              />
-            </label>
-            <button
-              className="btn-primary"
-              type="button"
-              disabled={!bookingRoomId || !guestName.trim()}
-              onClick={() => void createBooking()}
-            >
-              Create booking
-            </button>
-          </div>
-        </section>
-      ) : null}
-
-      <section className="card bill-card">
-        <header className="area-head">
-          <h2>Bookings</h2>
-          <span>{activeBookings.length} active</span>
-        </header>
-        <div className="split-list">
-          {bookings.length === 0 ? (
-            <p className="muted">No bookings yet.</p>
-          ) : (
-            bookings.map((booking) => (
-              <div className="booking-row" key={booking.id}>
-                <div className="booking-head">
-                  <strong>
-                    {booking.guest_name} · Room {booking.room_number}
-                  </strong>
-                  <span>{booking.status}</span>
-                </div>
-                <small>
-                  {booking.check_in_date} to {booking.check_out_date} ·{" "}
-                  {booking.nights} night{booking.nights === 1 ? "" : "s"} ·{" "}
-                  {money(booking.rate_minor)}/night
-                </small>
-                <small>
-                  Room {money(booking.room_total_minor)} · Kitchen{" "}
-                  {money(booking.charges_minor)} · Paid{" "}
-                  {money(booking.paid_minor)} · Balance{" "}
-                  <strong>{money(booking.balance_minor)}</strong>
-                </small>
-                {booking.notes ? <small>{booking.notes}</small> : null}
-                {booking.charges.length ? (
-                  <small>
-                    Orders:{" "}
-                    {booking.charges
-                      .map(
-                        (charge) =>
-                          `${charge.number} ${money(charge.total_minor)}`,
-                      )
-                      .join(", ")}
-                  </small>
-                ) : null}
-                {booking.payments.length ? (
-                  <small>
-                    Payments:{" "}
-                    {booking.payments
-                      .map(
-                        (payment) =>
-                          `${payment.method} ${money(payment.amount_minor)}`,
-                      )
-                      .join(", ")}
-                  </small>
-                ) : null}
-
-                {canBook && ["booked", "checked_in"].includes(booking.status) ? (
                   <div className="room-actions">
-                    {booking.status === "booked" ? (
+                    {canBook && room.status === "available" ? (
+                      <button
+                        className="btn-primary"
+                        type="button"
+                        onClick={() => startBooking(room)}
+                      >
+                        Book
+                      </button>
+                    ) : null}
+                    {canBook && booking ? (
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => setFolioBookingId(booking.id)}
+                      >
+                        Folio
+                      </button>
+                    ) : null}
+                    {canBook && booking?.status === "booked" ? (
                       <button
                         className="theme-button"
                         type="button"
@@ -5603,32 +6849,492 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
                       >
                         Check in
                       </button>
-                    ) : (
+                    ) : null}
+                    {canBook && booking?.status === "checked_in" ? (
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => void bookingAction(booking, "check-out")}
+                      >
+                        Check out
+                      </button>
+                    ) : null}
+                    {canManageRoomStatus
+                      ? (ROOM_TRANSITIONS[room.status] ?? []).map((status) => (
+                          <button
+                            className="theme-button"
+                            type="button"
+                            key={status}
+                            onClick={() => void setRoomStatus(room, status)}
+                          >
+                            {status === "available"
+                              ? room.status === "maintenance"
+                                ? "Return to service"
+                                : "Mark clean"
+                              : status === "cleaning"
+                                ? "Start cleaning"
+                                : "Maintenance"}
+                          </button>
+                        ))
+                      : null}
+                    {canManageRooms ? (
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => void removeRoom(room)}
+                      >
+                        Remove
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {canBook ? (
+        <section
+          className="card bill-card"
+          id="new-booking"
+          ref={bookingFormRef}
+        >
+          <header className="area-head">
+            <h2>New booking</h2>
+            <span>{availableRooms.length} rooms available</span>
+          </header>
+          <div className="booking-form-layout">
+            <div className="booking-form">
+              <fieldset className="form-section">
+                <legend>Guest details</legend>
+                <label>
+                  <span>Guest name</span>
+                  <input
+                    value={guestName}
+                    onChange={(event) => setGuestName(event.target.value)}
+                    placeholder="Full name"
+                  />
+                </label>
+                <label>
+                  <span>Phone</span>
+                  <input
+                    value={guestPhone}
+                    onChange={(event) => setGuestPhone(event.target.value)}
+                    placeholder="+254..."
+                  />
+                </label>
+                <label>
+                  <span>Email</span>
+                  <input
+                    type="email"
+                    value={guestEmail}
+                    onChange={(event) => setGuestEmail(event.target.value)}
+                    placeholder="guest@example.com"
+                  />
+                </label>
+                <label>
+                  <span>Source</span>
+                  <select
+                    value={bookingSource}
+                    onChange={(event) => setBookingSource(event.target.value)}
+                  >
+                    {Object.entries(BOOKING_SOURCE_LABELS).map(
+                      ([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </label>
+              </fieldset>
+
+              <fieldset className="form-section">
+                <legend>Stay</legend>
+                <label>
+                  <span>Check-in</span>
+                  <input
+                    type="date"
+                    value={checkIn}
+                    onChange={(event) => setCheckIn(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>Check-out</span>
+                  <input
+                    type="date"
+                    value={checkOut}
+                    onChange={(event) => setCheckOut(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>Adults</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={adults}
+                    onChange={(event) => setAdults(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>Children</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={20}
+                    value={children}
+                    onChange={(event) => setChildren(event.target.value)}
+                  />
+                </label>
+              </fieldset>
+
+              <fieldset className="form-section">
+                <legend>Room and payment</legend>
+                <label>
+                  <span>Available room</span>
+                  <select
+                    value={bookingRoomId}
+                    onChange={(event) => selectBookingRoom(event.target.value)}
+                    disabled={!availableRooms.length}
+                  >
+                    {availableRooms.length === 0 ? (
+                      <option value="">No rooms available</option>
+                    ) : null}
+                    {availableRooms.map((room) => (
+                      <option key={room.id} value={room.id}>
+                        {room.number} · {room.room_type_name} · sleeps{" "}
+                        {room.capacity}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>Nightly rate (KES)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    value={bookingRate}
+                    onChange={(event) => setBookingRate(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>Deposit (KES)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    value={deposit}
+                    onChange={(event) => setDeposit(event.target.value)}
+                  />
+                </label>
+                <label className="form-wide">
+                  <span>Notes</span>
+                  <input
+                    value={bookingNotes}
+                    onChange={(event) => setBookingNotes(event.target.value)}
+                    placeholder="Arrival time, preferences..."
+                  />
+                </label>
+              </fieldset>
+            </div>
+
+            <aside className="booking-summary">
+              <span className="eyebrow">Stay summary</span>
+              <strong>
+                {formNights} night{formNights === 1 ? "" : "s"}
+              </strong>
+              <small>
+                {checkIn} to {checkOut}
+              </small>
+              <small>
+                {Math.max(1, Number(adults) || 1)} adult
+                {Math.max(1, Number(adults) || 1) === 1 ? "" : "s"}
+                {Number(children) > 0
+                  ? ` · ${Number(children)} child${Number(children) === 1 ? "" : "ren"}`
+                  : ""}
+              </small>
+              <div className="booking-summary-row">
+                <span>Room total</span>
+                <strong>
+                  {money(formNights * toMinor(Number(bookingRate) || 0))}
+                </strong>
+              </div>
+              <div className="booking-summary-row">
+                <span>Deposit</span>
+                <span>{money(toMinor(Number(deposit) || 0))}</span>
+              </div>
+              <button
+                className="btn-primary"
+                type="button"
+                disabled={!bookingRoomId || !guestName.trim() || formNights < 1}
+                onClick={() => void createBooking()}
+              >
+                Create booking
+              </button>
+              <p className="muted">
+                Availability is checked again by the server before the booking
+                is saved.
+              </p>
+            </aside>
+          </div>
+        </section>
+      ) : null}
+
+      {canSeeOrders ? (
+        <section className="card bill-card">
+          <header className="area-head">
+            <h2>Room service orders</h2>
+            <span>{roomOrders.length} recent</span>
+          </header>
+          {roomOrders.length === 0 ? (
+            <p className="muted">No room-service orders yet.</p>
+          ) : (
+            <div className="room-order-grid">
+              {roomOrders.map((order) => (
+                <article className="room-order-card" key={order.id}>
+                  <div className="room-card-head">
+                    <div>
+                      <strong>Room {order.room_number}</strong>
+                      <small>{order.guest_name}</small>
+                    </div>
+                    <span
+                      className={`status-badge status-badge--${order.delivery_status ?? "pending"}`}
+                    >
+                      {DELIVERY_STATUS_LABELS[order.delivery_status ?? "pending"] ??
+                        order.delivery_status ??
+                        "Preparing"}
+                    </span>
+                  </div>
+                  <small>
+                    {order.number}
+                    {canBook ? ` · ${money(order.total_minor)}` : ""} ·{" "}
+                    {order.status}
+                  </small>
+                  <small>
+                    {order.items
+                      .map((item) => `${item.quantity}x ${item.name}`)
+                      .join(", ")}
+                  </small>
+                  <div className="room-actions">
+                    {["pending", "preparing", "ready"].includes(
+                      order.delivery_status ?? "pending",
+                    ) && order.status !== "closed" ? (
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() =>
+                          void markDelivery(order, "out_for_delivery")
+                        }
+                      >
+                        Out for delivery
+                      </button>
+                    ) : null}
+                    {order.delivery_status === "out_for_delivery" ? (
+                      <button
+                        className="btn-primary"
+                        type="button"
+                        onClick={() => void markDelivery(order, "delivered")}
+                      >
+                        Mark delivered
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      <section className="card bill-card">
+        <header className="area-head">
+          <h2>Bookings</h2>
+          <span>{filteredBookings.length} shown</span>
+        </header>
+        <div className="booking-toolbar">
+          <div className="segmented" role="tablist" aria-label="Booking filter">
+            {(
+              [
+                ["active", "In house"],
+                ["upcoming", "Upcoming"],
+                ["history", "History"],
+                ["all", "All"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={bookingTab === value}
+                className={bookingTab === value ? "segmented--active" : ""}
+                onClick={() => setBookingTab(value)}
+              >
+                {label} ({tabCounts[value]})
+              </button>
+            ))}
+          </div>
+          <label>
+            <span>Search</span>
+            <input
+              value={bookingSearch}
+              onChange={(event) => setBookingSearch(event.target.value)}
+              placeholder="Guest, room, phone..."
+            />
+          </label>
+          <label>
+            <span>Sort</span>
+            <select
+              value={bookingSort}
+              onChange={(event) => setBookingSort(event.target.value)}
+            >
+              <option value="check_in">Check-in date</option>
+              <option value="guest">Guest name</option>
+              <option value="balance">Outstanding balance</option>
+              <option value="created">Newest booking</option>
+            </select>
+          </label>
+        </div>
+
+        {filteredBookings.length === 0 ? (
+          <p className="muted">No bookings match this view.</p>
+        ) : (
+          <div className="booking-list">
+            {filteredBookings.map((booking) => {
+              const paidPercent =
+                booking.total_minor > 0
+                  ? Math.min(
+                      100,
+                      Math.round(
+                        (booking.paid_minor / booking.total_minor) * 100,
+                      ),
+                    )
+                  : 100;
+              return (
+                <article
+                  className={`booking-card booking-card--${booking.status}`}
+                  key={booking.id}
+                >
+                  <header className="booking-card-head">
+                    <div>
+                      <strong>{booking.guest_name}</strong>
+                      <span>
+                        Room {booking.room_number} · {booking.room_type_name}
+                      </span>
+                    </div>
+                    <div className="booking-badges">
+                      <span
+                        className={`status-badge status-badge--${booking.status}`}
+                      >
+                        {BOOKING_STATUS_LABELS[booking.status] ?? booking.status}
+                      </span>
+                      <span className="source-badge">
+                        {BOOKING_SOURCE_LABELS[booking.source] ?? booking.source}
+                      </span>
+                    </div>
+                  </header>
+                  <div className="booking-meta">
+                    <span>
+                      {booking.check_in_date} to {booking.check_out_date}
+                    </span>
+                    <span>
+                      {booking.nights} night{booking.nights === 1 ? "" : "s"}
+                    </span>
+                    <span>
+                      {booking.adults} adult
+                      {booking.adults === 1 ? "" : "s"}
+                      {booking.children
+                        ? ` · ${booking.children} child${booking.children === 1 ? "" : "ren"}`
+                        : ""}
+                    </span>
+                    {booking.guest_phone ? <span>{booking.guest_phone}</span> : null}
+                  </div>
+                  {canBook ? (
+                    <>
+                      <div
+                        className="payment-progress"
+                        aria-label="Paid progress"
+                      >
+                        <span style={{ width: `${paidPercent}%` }} />
+                      </div>
+                      <div className="booking-money">
+                        <span>
+                          Room <strong>{money(booking.room_total_minor)}</strong>
+                        </span>
+                        <span>
+                          Kitchen <strong>{money(booking.charges_minor)}</strong>
+                        </span>
+                        <span>
+                          Paid <strong>{money(booking.paid_minor)}</strong>
+                        </span>
+                        <span>
+                          Balance <strong>{money(booking.balance_minor)}</strong>
+                        </span>
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="room-actions">
+                    {canBook ? (
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => setFolioBookingId(booking.id)}
+                      >
+                        View folio
+                      </button>
+                    ) : null}
+                    <button
+                      className="theme-button"
+                      type="button"
+                      onClick={() =>
+                        setExpandedBookingId(
+                          expandedBookingId === booking.id ? "" : booking.id,
+                        )
+                      }
+                    >
+                      {expandedBookingId === booking.id ? "Hide" : "Details"}
+                    </button>
+                    {canBook && booking.status === "booked" ? (
                       <>
                         <button
                           className="theme-button"
                           type="button"
                           onClick={() =>
+                            void bookingAction(booking, "check-in")
+                          }
+                        >
+                          Check in
+                        </button>
+                        <button
+                          className="theme-button"
+                          type="button"
+                          onClick={() => void bookingAction(booking, "cancel")}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : null}
+                    {canBook && booking.status === "checked_in" ? (
+                      <>
+                        <button
+                          className="theme-button"
+                          type="button"
+                          onClick={() => {
+                            setExpandedBookingId(booking.id);
                             setServiceBookingId(
                               serviceBookingId === booking.id ? "" : booking.id,
-                            )
-                          }
+                            );
+                            setServiceItems({});
+                          }}
                         >
                           Room service
                         </button>
                         <button
                           className="theme-button"
                           type="button"
-                          onClick={() => {
-                            setPaymentBookingId(
-                              paymentBookingId === booking.id ? "" : booking.id,
-                            );
-                            setPaymentAmount(
-                              Math.max(0, booking.balance_minor / 100).toFixed(
-                                2,
-                              ),
-                            );
-                          }}
+                          onClick={() => openPayment(booking)}
                         >
                           Add payment
                         </button>
@@ -5642,127 +7348,351 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
                           Check out
                         </button>
                       </>
-                    )}
-                    {booking.status === "booked" ? (
-                      <button
-                        className="theme-button"
-                        type="button"
-                        onClick={() => void bookingAction(booking, "cancel")}
-                      >
-                        Cancel
-                      </button>
                     ) : null}
                   </div>
-                ) : null}
 
-                {paymentBookingId === booking.id ? (
-                  <div className="bill-controls">
-                    <label>
-                      <span>Amount (KES)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.01}
-                        value={paymentAmount}
-                        onChange={(event) =>
-                          setPaymentAmount(event.target.value)
-                        }
-                      />
-                    </label>
-                    <label>
-                      <span>Method</span>
-                      <select
-                        value={paymentMethod}
-                        onChange={(event) =>
-                          setPaymentMethod(event.target.value)
-                        }
-                      >
-                        <option value="cash">Cash</option>
-                        <option value="mpesa_manual">M-Pesa manual</option>
-                        <option value="mpesa_stk">M-Pesa STK</option>
-                        <option value="pdq_card">Card</option>
-                      </select>
-                    </label>
-                    <label>
-                      <span>Reference</span>
-                      <input
-                        value={paymentRef}
-                        onChange={(event) => setPaymentRef(event.target.value)}
-                      />
-                    </label>
-                    <button
-                      className="btn-primary"
-                      type="button"
-                      onClick={() => void addPayment(booking)}
-                    >
-                      Record payment
-                    </button>
-                  </div>
-                ) : null}
-
-                {serviceBookingId === booking.id ? (
-                  <div className="room-service">
-                    <strong>Kitchen items</strong>
-                    {kitchenItems.length === 0 ? (
-                      <p className="muted">
-                        Assign menu items to a kitchen station first.
-                      </p>
-                    ) : (
-                      kitchenItems.map((item) => (
-                        <div className="room-service-row" key={item.id}>
-                          <span>
-                            {item.name} · {money(item.price_minor)}
-                          </span>
-                          <div>
-                            <button
-                              className="theme-button"
-                              type="button"
-                              onClick={() =>
-                                setServiceItems((current) => ({
-                                  ...current,
-                                  [item.id]: Math.max(
-                                    0,
-                                    (current[item.id] ?? 0) - 1,
-                                  ),
-                                }))
-                              }
-                            >
-                              -
-                            </button>
-                            <span>{serviceItems[item.id] ?? 0}</span>
-                            <button
-                              className="theme-button"
-                              type="button"
-                              onClick={() =>
-                                setServiceItems((current) => ({
-                                  ...current,
-                                  [item.id]: (current[item.id] ?? 0) + 1,
-                                }))
-                              }
-                            >
-                              +
-                            </button>
-                          </div>
+                  {expandedBookingId === booking.id ? (
+                    <div className="booking-detail">
+                      {booking.notes ? (
+                        <p className="muted">Notes: {booking.notes}</p>
+                      ) : null}
+                      <div className="booking-detail-grid">
+                        <div>
+                          <strong>Charges</strong>
+                          {booking.charges.length ? (
+                            booking.charges.map((charge) => (
+                              <div className="detail-row" key={charge.id}>
+                                <span>
+                                  {charge.number} · {charge.status}
+                                </span>
+                                <span>{money(charge.total_minor)}</span>
+                              </div>
+                            ))
+                          ) : (
+                            <p className="muted">No room charges yet.</p>
+                          )}
                         </div>
-                      ))
-                    )}
-                    <button
-                      className="btn-primary"
-                      type="button"
-                      disabled={
-                        !Object.values(serviceItems).some((value) => value > 0)
-                      }
-                      onClick={() => void sendRoomService(booking)}
-                    >
-                      Send to kitchen
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            ))
-          )}
-        </div>
+                        {canBook ? (
+                          <div>
+                            <strong>Payments</strong>
+                            {booking.payments.length ? (
+                              booking.payments.map((payment) => (
+                                <div className="detail-row" key={payment.id}>
+                                  <span>
+                                    {payment.method}
+                                    {payment.reference
+                                      ? ` · ${payment.reference}`
+                                      : ""}
+                                  </span>
+                                  <span>{money(payment.amount_minor)}</span>
+                                </div>
+                              ))
+                            ) : (
+                              <p className="muted">
+                                Deposit {money(booking.deposit_minor)} only.
+                              </p>
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                      {serviceBookingId === booking.id ? (
+                        <div className="room-service">
+                          <strong>Room service menu</strong>
+                          <p className="muted">
+                            Kitchen and bar items are added to this guest's folio.
+                          </p>
+                          {serviceMenuItems.length === 0 ? (
+                            <p className="muted">
+                              Assign menu items to a kitchen or bar station first.
+                            </p>
+                          ) : (
+                            serviceMenuItems.map((item) => (
+                              <div className="room-service-row" key={item.id}>
+                                <span>
+                                  {item.name} · {money(item.price_minor)} ·{" "}
+                                  {stationsById.get(item.station_id ?? "")?.type ??
+                                    "station"}
+                                </span>
+                                <div>
+                                  <button
+                                    className="theme-button"
+                                    type="button"
+                                    onClick={() =>
+                                      setServiceItems((current) => ({
+                                        ...current,
+                                        [item.id]: Math.max(
+                                          0,
+                                          (current[item.id] ?? 0) - 1,
+                                        ),
+                                      }))
+                                    }
+                                  >
+                                    -
+                                  </button>
+                                  <span>{serviceItems[item.id] ?? 0}</span>
+                                  <button
+                                    className="theme-button"
+                                    type="button"
+                                    onClick={() =>
+                                      setServiceItems((current) => ({
+                                        ...current,
+                                        [item.id]:
+                                          (current[item.id] ?? 0) + 1,
+                                      }))
+                                    }
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                          <button
+                            className="btn-primary"
+                            type="button"
+                            disabled={
+                              !Object.values(serviceItems).some(
+                                (value) => value > 0,
+                              )
+                            }
+                            onClick={() => void sendRoomService(booking)}
+                          >
+                            Send to kitchen
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
+
+      {folioBooking ? (
+        <RoomModal
+          title={`${folioBooking.guest_name} · Room ${folioBooking.room_number}`}
+          subtitle={`${folioBooking.check_in_date} to ${folioBooking.check_out_date} · ${folioBooking.nights} night${folioBooking.nights === 1 ? "" : "s"}`}
+          onClose={() => setFolioBookingId("")}
+        >
+          <div className="folio-grid">
+            <div className="folio-panel">
+              <span className="eyebrow">Stay</span>
+              <div className="detail-row">
+                <span>Status</span>
+                <strong>
+                  {BOOKING_STATUS_LABELS[folioBooking.status] ??
+                    folioBooking.status}
+                </strong>
+              </div>
+              <div className="detail-row">
+                <span>Room type</span>
+                <strong>{folioBooking.room_type_name}</strong>
+              </div>
+              <div className="detail-row">
+                <span>Guests</span>
+                <strong>
+                  {folioBooking.adults} adult
+                  {folioBooking.adults === 1 ? "" : "s"}
+                  {folioBooking.children
+                    ? ` · ${folioBooking.children} child${folioBooking.children === 1 ? "" : "ren"}`
+                    : ""}
+                </strong>
+              </div>
+              <div className="detail-row">
+                <span>Source</span>
+                <strong>
+                  {BOOKING_SOURCE_LABELS[folioBooking.source] ??
+                    folioBooking.source}
+                </strong>
+              </div>
+              {folioBooking.notes ? (
+                <p className="muted">{folioBooking.notes}</p>
+              ) : null}
+            </div>
+            <div className="folio-panel">
+              <span className="eyebrow">Folio</span>
+              <div className="detail-row">
+                <span>Room charges</span>
+                <strong>{money(folioBooking.room_total_minor)}</strong>
+              </div>
+              <div className="detail-row">
+                <span>Kitchen charges</span>
+                <strong>{money(folioBooking.charges_minor)}</strong>
+              </div>
+              <div className="detail-row">
+                <span>Paid</span>
+                <strong>{money(folioBooking.paid_minor)}</strong>
+              </div>
+              <div className="detail-row detail-row--total">
+                <span>Balance</span>
+                <strong>{money(folioBooking.balance_minor)}</strong>
+              </div>
+            </div>
+          </div>
+          <div className="folio-grid">
+            <div className="folio-panel">
+              <span className="eyebrow">Charges</span>
+              {folioBooking.charges.length ? (
+                folioBooking.charges.map((charge) => (
+                  <div className="detail-row" key={charge.id}>
+                    <span>
+                      {charge.number} · {charge.status}
+                    </span>
+                    <span>{money(charge.total_minor)}</span>
+                  </div>
+                ))
+              ) : (
+                <p className="muted">No room charges yet.</p>
+              )}
+            </div>
+            <div className="folio-panel">
+              <span className="eyebrow">Payments</span>
+              {folioBooking.payments.length ? (
+                folioBooking.payments.map((payment) => (
+                  <div className="detail-row" key={payment.id}>
+                    <span>
+                      {payment.method}
+                      {payment.reference ? ` · ${payment.reference}` : ""}
+                      {payment.created_by_name
+                        ? ` · ${payment.created_by_name}`
+                        : ""}
+                      {payment.notes ? ` · ${payment.notes}` : ""}
+                    </span>
+                    <span>{money(payment.amount_minor)}</span>
+                  </div>
+                ))
+              ) : (
+                <p className="muted">No payments recorded yet.</p>
+              )}
+            </div>
+          </div>
+          <div className="room-actions">
+            {canBook && folioBooking.status === "booked" ? (
+              <button
+                className="btn-primary"
+                type="button"
+                onClick={() => {
+                  void bookingAction(folioBooking, "check-in");
+                  setFolioBookingId("");
+                }}
+              >
+                Check in
+              </button>
+            ) : null}
+            {canBook && folioBooking.status === "checked_in" ? (
+              <button
+                className="theme-button"
+                type="button"
+                onClick={() => openPayment(folioBooking)}
+              >
+                Add payment
+              </button>
+            ) : null}
+            {canBook && folioBooking.status === "checked_in" ? (
+              <button
+                className="btn-primary"
+                type="button"
+                onClick={() => {
+                  void bookingAction(folioBooking, "check-out");
+                  setFolioBookingId("");
+                }}
+              >
+                Check out
+              </button>
+            ) : null}
+          </div>
+        </RoomModal>
+      ) : null}
+
+      {paymentBooking ? (
+        <RoomModal
+          title={`Record payment · ${paymentBooking.guest_name}`}
+          subtitle={`Room ${paymentBooking.room_number} · balance ${money(paymentBooking.balance_minor)}`}
+          onClose={() => setPaymentBookingId("")}
+        >
+          <div className="payment-summary">
+            <div>
+              <span>Total</span>
+              <strong>{money(paymentBooking.total_minor)}</strong>
+            </div>
+            <div>
+              <span>Paid</span>
+              <strong>{money(paymentBooking.paid_minor)}</strong>
+            </div>
+            <div>
+              <span>Balance</span>
+              <strong>{money(paymentBooking.balance_minor)}</strong>
+            </div>
+          </div>
+          <div className="bill-controls">
+            <label>
+              <span>Amount (KES)</span>
+              <input
+                type="number"
+                min={0}
+                max={paymentBooking.balance_minor / 100}
+                step={0.01}
+                value={paymentAmount}
+                onChange={(event) => setPaymentAmount(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Method</span>
+              <select
+                value={paymentMethod}
+                onChange={(event) => setPaymentMethod(event.target.value)}
+              >
+                <option value="cash">Cash</option>
+                <option value="mpesa_manual">M-Pesa manual</option>
+                <option value="mpesa_stk">M-Pesa STK</option>
+                <option value="pdq_card">Card</option>
+              </select>
+            </label>
+            <label>
+              <span>Reference</span>
+              <input
+                value={paymentRef}
+                onChange={(event) => setPaymentRef(event.target.value)}
+              />
+            </label>
+            <label className="form-wide">
+              <span>Notes</span>
+              <input
+                value={paymentNotes}
+                onChange={(event) => setPaymentNotes(event.target.value)}
+                placeholder="Optional payment note"
+              />
+            </label>
+          </div>
+          <div className="room-actions">
+            <button
+              className="btn-primary"
+              type="button"
+              disabled={
+                paymentBusy ||
+                toMinor(Number(paymentAmount) || 0) <= 0 ||
+                toMinor(Number(paymentAmount) || 0) >
+                  paymentBooking.balance_minor
+              }
+              onClick={() => void addPayment()}
+            >
+              {paymentBusy ? "Recording..." : "Record payment"}
+            </button>
+            <button
+              className="theme-button"
+              type="button"
+              onClick={() => setPaymentBookingId("")}
+            >
+              Cancel
+            </button>
+          </div>
+          <p className="muted">
+            Payments are idempotent and cannot exceed the outstanding balance.
+          </p>
+        </RoomModal>
+      ) : null}
     </div>
   );
 }
@@ -6434,6 +8364,10 @@ function SettingsView({
       {notice ? <div className="notice">{notice}</div> : null}
       {error ? <p className="login-error">{error}</p> : null}
 
+      <div className="section-separator" role="separator">
+        <span>Team</span>
+      </div>
+
       <section className="card bill-card">
         <header className="area-head">
           <h2>Staff</h2>
@@ -6568,7 +8502,10 @@ function SettingsView({
 
       {isOwner && !staffOnly ? (
         <>
-          <div className="bill-grid">
+          <div className="section-separator" role="separator">
+            <span>Venue operations</span>
+          </div>
+          <div className="settings-config-grid">
             <section className="card bill-card">
               <header className="area-head">
                 <h2>Stock management</h2>
@@ -6644,7 +8581,6 @@ function SettingsView({
                 Z-report.
               </p>
             </section>
-          </div>
 
           <section className="card bill-card">
             <header className="area-head">
@@ -6754,6 +8690,11 @@ function SettingsView({
               </p>
             ) : null}
           </section>
+          </div>
+
+          <div className="section-separator" role="separator">
+            <span>Floor plan</span>
+          </div>
 
           <div className="bill-grid">
             <section className="card bill-card">
@@ -6780,6 +8721,10 @@ function SettingsView({
                 </button>
               </div>
             </section>
+          </div>
+
+          <div className="section-separator" role="separator">
+            <span>Tables</span>
           </div>
 
           <section className="card bill-card">
@@ -7363,6 +9308,18 @@ function App() {
               {session.name}
             </span>
           ) : null}
+          <NotificationBell
+            venueId={venueId}
+            enabled={Boolean(session) && appMode === "edge"}
+            onNavigate={(next) => {
+              if (
+                (NAV_ITEMS as readonly string[]).includes(next) &&
+                visibleNav.includes(next as NavItem)
+              ) {
+                setView(next as NavItem);
+              }
+            }}
+          />
           <button
             className="theme-button"
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -7462,6 +9419,10 @@ function App() {
       <main className="content">
         {view === "Tables" ? (
           <TablesView venueId={venueId} />
+        ) : view === "Reservations" ? (
+          <ReservationsView venueId={venueId} />
+        ) : view === "Activity" ? (
+          <ActivityView venueId={venueId} />
         ) : view === "Orders" ? (
           <OrdersView
             venueId={venueId}
