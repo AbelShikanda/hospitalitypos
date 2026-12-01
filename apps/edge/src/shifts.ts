@@ -129,7 +129,22 @@ export function registerShiftRoutes(app: Hono<AppEnv>, db: Db) {
     );
     if (!venue) return context.json({ error: "venue_not_found" }, 404);
 
-    let query = db
+    const from = context.req.query("from");
+    const to = context.req.query("to");
+    const userId = context.req.query("user_id");
+    const status = context.req.query("status");
+    const search = context.req.query("search")?.trim();
+    const sort = context.req.query("sort") ?? "date_desc";
+    const requestedLimit = Number(context.req.query("limit") ?? 100);
+    const requestedOffset = Number(context.req.query("offset") ?? 0);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(200, Math.max(1, Math.trunc(requestedLimit)))
+      : 100;
+    const offset = Number.isFinite(requestedOffset)
+      ? Math.max(0, Math.trunc(requestedOffset))
+      : 0;
+
+    const base = db
       .selectFrom("shifts")
       .innerJoin("users", "users.id", "shifts.user_id")
       .leftJoin("memberships", (join) =>
@@ -137,15 +152,54 @@ export function registerShiftRoutes(app: Hono<AppEnv>, db: Db) {
           .onRef("memberships.user_id", "=", "shifts.user_id")
           .onRef("memberships.tenant_id", "=", "shifts.tenant_id"),
       )
-      .selectAll("shifts")
-      .select("users.name as user_name")
-      .select("memberships.role as user_role")
       .where("shifts.tenant_id", "=", auth.tenantId)
       .where("shifts.venue_id", "=", venue.id);
-    if (!SHIFT_VIEW_ROLES.includes(auth.role)) {
-      query = query.where("shifts.user_id", "=", auth.userId);
+
+    const applyFilters = (query: typeof base) => {
+      query = query.where("shifts.tenant_id", "=", auth.tenantId);
+      query = query.where("shifts.venue_id", "=", venue.id);
+      if (!SHIFT_VIEW_ROLES.includes(auth.role)) {
+        query = query.where("shifts.user_id", "=", auth.userId);
+      } else if (userId) {
+        query = query.where("shifts.user_id", "=", userId);
+      }
+      if (status === "open" || status === "closed") {
+        query = query.where("shifts.status", "=", status);
+      }
+      if (from) {
+        query = query.where("shifts.clock_in_at", ">=", `${from}T00:00:00.000Z`);
+      }
+      if (to) {
+        query = query.where("shifts.clock_in_at", "<=", `${to}T23:59:59.999Z`);
+      }
+      if (search) {
+        query = query.where("users.name", "like", `%${search}%`);
+      }
+      return query;
+    };
+
+    const countRow = await applyFilters(base)
+      .select((expression) => expression.fn.countAll().as("count"))
+      .executeTakeFirst();
+    const total = Number(countRow?.count ?? 0);
+
+    let rows = applyFilters(base)
+      .selectAll("shifts")
+      .select("users.name as user_name")
+      .select("memberships.role as user_role");
+    if (sort === "date_asc") {
+      rows = rows.orderBy("shifts.clock_in_at", "asc");
+    } else if (sort === "staff") {
+      rows = rows.orderBy("users.name", "asc").orderBy("shifts.clock_in_at", "desc");
+    } else if (sort === "status") {
+      rows = rows.orderBy("shifts.status", "asc").orderBy("shifts.clock_in_at", "desc");
+    } else {
+      rows = rows.orderBy("shifts.clock_in_at", "desc");
     }
-    const shifts = await query.orderBy("shifts.clock_in_at", "desc").execute();
+    const shifts = await rows.limit(limit).offset(offset).execute();
+    context.header("X-Total-Count", String(total));
+    context.header("X-Shift-Limit", String(limit));
+    context.header("X-Shift-Offset", String(offset));
     return context.json(shifts.map(toShift));
   });
 

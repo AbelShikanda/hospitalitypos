@@ -9,7 +9,7 @@ import { newId } from "@hpos/domain";
 import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
-import { hasRoomConflict, loadBooking } from "./rooms.js";
+import { findAvailableRooms, hasRoomConflict, loadBooking } from "./rooms.js";
 
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -260,39 +260,23 @@ export function registerBookingApiRoutes(app: Hono<AppEnv>, db: Db) {
     if (!checkIn || !checkOut || checkOut <= checkIn) {
       return context.json({ error: "invalid_dates" }, 400);
     }
-    let query = db
-      .selectFrom("rooms")
-      .innerJoin("room_types", "room_types.id", "rooms.room_type_id")
-      .select([
-        "rooms.id as room_id",
-        "rooms.number as room_number",
-        "rooms.room_type_id",
-        "room_types.name as room_type_name",
-        "room_types.base_rate_minor",
-      ])
-      .where("rooms.tenant_id", "=", channel.tenant_id)
-      .where("rooms.venue_id", "=", channel.venue_id)
-      .where("rooms.status", "!=", "maintenance")
-      .orderBy("rooms.number");
-    if (roomTypeId) {
-      query = query.where("rooms.room_type_id", "=", roomTypeId);
-    }
-    const rooms = await query.execute();
-    const available = [];
-    for (const room of rooms) {
-      if (
-        !(await hasRoomConflict(
-          db,
-          channel.tenant_id,
-          room.room_id,
-          checkIn,
-          checkOut,
-        ))
-      ) {
-        available.push(room);
-      }
-    }
-    return context.json(available);
+    const available = await findAvailableRooms(
+      db,
+      channel.tenant_id,
+      channel.venue_id,
+      checkIn,
+      checkOut,
+      roomTypeId ?? undefined,
+    );
+    return context.json(
+      available.map((room) => ({
+        room_id: room.id,
+        room_number: room.number,
+        room_type_id: room.room_type_id,
+        room_type_name: room.room_type_name,
+        base_rate_minor: room.base_rate_minor,
+      })),
+    );
   });
 
   app.post("/api/external/bookings", async (context) => {
@@ -345,7 +329,7 @@ export function registerBookingApiRoutes(app: Hono<AppEnv>, db: Db) {
         .where("rooms.venue_id", "=", channel.venue_id)
         .executeTakeFirst();
       if (!room) return context.json({ error: "room_not_found" }, 404);
-      if (room.status === "maintenance") {
+      if (room.status !== "available") {
         return context.json({ error: "room_unavailable" }, 409);
       }
     } else if (input.room_type_id) {
@@ -361,7 +345,7 @@ export function registerBookingApiRoutes(app: Hono<AppEnv>, db: Db) {
         .where("rooms.tenant_id", "=", channel.tenant_id)
         .where("rooms.venue_id", "=", channel.venue_id)
         .where("rooms.room_type_id", "=", input.room_type_id)
-        .where("rooms.status", "!=", "maintenance")
+        .where("rooms.status", "=", "available")
         .orderBy("rooms.number")
         .execute();
       for (const candidate of candidates) {
@@ -408,6 +392,8 @@ export function registerBookingApiRoutes(app: Hono<AppEnv>, db: Db) {
         guest_name: input.guest_name,
         guest_phone: input.guest_phone ?? null,
         guest_email: input.guest_email ?? null,
+        adults: input.adults,
+        children: input.children,
         check_in_date: input.check_in_date,
         check_out_date: input.check_out_date,
         status: "booked",

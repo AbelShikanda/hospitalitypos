@@ -12,6 +12,7 @@ import { newId } from "@hpos/domain";
 import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
+import { notifyRoles } from "./notifications.js";
 
 const BOOKING_ROLES = ["owner", "manager", "cashier"] as const;
 const ROOM_VIEW_ROLES = [
@@ -44,10 +45,19 @@ async function bookingTotals(
       .execute(),
     db
       .selectFrom("booking_payments")
-      .select(["id", "method", "amount_minor", "reference", "created_at"])
-      .where("tenant_id", "=", tenantId)
-      .where("booking_id", "=", booking.id)
-      .orderBy("created_at")
+      .leftJoin("users", "users.id", "booking_payments.created_by")
+      .select([
+        "booking_payments.id",
+        "booking_payments.method",
+        "booking_payments.amount_minor",
+        "booking_payments.reference",
+        "booking_payments.notes",
+        "booking_payments.created_at",
+        "users.name as created_by_name",
+      ])
+      .where("booking_payments.tenant_id", "=", tenantId)
+      .where("booking_payments.booking_id", "=", booking.id)
+      .orderBy("booking_payments.created_at")
       .execute(),
   ]);
 
@@ -96,6 +106,51 @@ export async function hasRoomConflict(
     query = query.where("id", "!=", excludeBookingId);
   }
   return Boolean(await query.executeTakeFirst());
+}
+
+export async function findAvailableRooms(
+  db: Db,
+  tenantId: string,
+  venueId: string,
+  checkIn: string,
+  checkOut: string,
+  roomTypeId?: string,
+) {
+  let query = db
+    .selectFrom("rooms")
+    .innerJoin("room_types", "room_types.id", "rooms.room_type_id")
+    .select([
+      "rooms.id",
+      "rooms.room_type_id",
+      "rooms.number",
+      "rooms.floor",
+      "rooms.status",
+      "room_types.name as room_type_name",
+      "room_types.base_rate_minor",
+      "room_types.capacity",
+      "room_types.beds",
+    ])
+    .where("rooms.tenant_id", "=", tenantId)
+    .where("rooms.venue_id", "=", venueId)
+    .where("rooms.status", "=", "available")
+    .orderBy("rooms.number");
+  if (roomTypeId) query = query.where("rooms.room_type_id", "=", roomTypeId);
+  const rooms = await query.execute();
+  const available = [];
+  for (const room of rooms) {
+    if (
+      !(await hasRoomConflict(
+        db,
+        tenantId,
+        room.id,
+        checkIn,
+        checkOut,
+      ))
+    ) {
+      available.push(room);
+    }
+  }
+  return available;
 }
 
 export async function loadBooking(db: Db, tenantId: string, bookingId: string) {
@@ -297,6 +352,36 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
     },
   );
 
+  app.get(
+    "/api/rooms/availability",
+    requireAuth(db),
+    requireRole(...BOOKING_ROLES),
+    async (context) => {
+      const auth = context.get("auth");
+      const venue = await resolveVenue(
+        db,
+        auth.tenantId,
+        context.req.query("venue_id"),
+      );
+      if (!venue) return context.json({ error: "venue_not_found" }, 404);
+      const checkIn = context.req.query("check_in_date") ?? "";
+      const checkOut = context.req.query("check_out_date") ?? "";
+      if (!checkIn || !checkOut || checkOut <= checkIn) {
+        return context.json({ error: "invalid_dates" }, 400);
+      }
+      return context.json(
+        await findAvailableRooms(
+          db,
+          auth.tenantId,
+          venue.id,
+          checkIn,
+          checkOut,
+          context.req.query("room_type_id") ?? undefined,
+        ),
+      );
+    },
+  );
+
   app.post(
     "/api/rooms",
     requireAuth(db),
@@ -351,7 +436,7 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
   app.patch(
     "/api/rooms/:id",
     requireAuth(db),
-    requireRole("owner", "manager", "cashier", "housekeeping"),
+    requireRole("owner", "manager", "housekeeping"),
     async (context) => {
       const body = await context.req.json().catch(() => null);
       const parsed = updateRoomSchema.safeParse(body);
@@ -368,11 +453,36 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
       }
       const room = await db
         .selectFrom("rooms")
-        .select("id")
+        .select(["id", "number", "status", "venue_id"])
         .where("id", "=", context.req.param("id"))
         .where("tenant_id", "=", auth.tenantId)
         .executeTakeFirst();
       if (!room) return context.json({ error: "room_not_found" }, 404);
+      const nextStatus = parsed.data.status;
+      if (nextStatus && nextStatus !== room.status) {
+        if (nextStatus === "occupied") {
+          return context.json({ error: "invalid_room_transition" }, 409);
+        }
+        const allowed: Record<string, string[]> = {
+          available: ["cleaning", "maintenance"],
+          cleaning: ["available", "maintenance"],
+          maintenance: ["available"],
+          occupied: [],
+        };
+        if (!(allowed[room.status] ?? []).includes(nextStatus)) {
+          return context.json({ error: "invalid_room_transition" }, 409);
+        }
+        if (nextStatus === "available") {
+          const active = await db
+            .selectFrom("bookings")
+            .select("id")
+            .where("tenant_id", "=", auth.tenantId)
+            .where("room_id", "=", room.id)
+            .where("status", "=", "checked_in")
+            .executeTakeFirst();
+          if (active) return context.json({ error: "room_occupied" }, 409);
+        }
+      }
       if (parsed.data.room_type_id) {
         const type = await db
           .selectFrom("room_types")
@@ -405,7 +515,40 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
         .where("id", "=", room.id)
         .where("tenant_id", "=", auth.tenantId)
         .execute();
-      return context.json({ updated: true });
+
+      if (nextStatus && nextStatus !== room.status) {
+        const label =
+          nextStatus === "cleaning"
+            ? "needs cleaning"
+            : nextStatus === "maintenance"
+              ? "is under maintenance"
+              : "is available";
+        await notifyRoles(db, {
+          tenantId: auth.tenantId,
+          venueId: room.venue_id,
+          roles:
+            nextStatus === "maintenance"
+              ? ["owner", "manager", "housekeeping"]
+              : ["owner", "manager", "cashier", "housekeeping"],
+          type:
+            nextStatus === "cleaning"
+              ? "room_cleaning_required"
+              : nextStatus === "maintenance"
+                ? "room_maintenance"
+                : "room_ready",
+          title: `Room ${room.number} ${label}`,
+          body:
+            nextStatus === "available" && room.status === "cleaning"
+              ? `Room ${room.number} cleaning is complete and the room is ready.`
+              : nextStatus === "available" && room.status === "maintenance"
+                ? `Room ${room.number} maintenance is complete and the room is ready.`
+                : `Room ${room.number} status changed from ${room.status} to ${nextStatus}.`,
+          entityType: "room",
+          entityId: room.id,
+          view: "Rooms",
+        });
+      }
+      return context.json({ updated: true, status: nextStatus ?? room.status });
     },
   );
 
@@ -502,7 +645,7 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
         .where("venue_id", "=", venue.id)
         .executeTakeFirst();
       if (!room) return context.json({ error: "room_not_found" }, 404);
-      if (room.status === "maintenance") {
+      if (room.status !== "available") {
         return context.json({ error: "room_unavailable" }, 409);
       }
       if (
@@ -525,13 +668,15 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
         guest_name: parsed.data.guest_name,
         guest_phone: parsed.data.guest_phone ?? null,
         guest_email: parsed.data.guest_email ?? null,
+        adults: parsed.data.adults,
+        children: parsed.data.children,
         check_in_date: parsed.data.check_in_date,
         check_out_date: parsed.data.check_out_date,
         status: "booked",
         rate_minor: parsed.data.rate_minor,
         deposit_minor: parsed.data.deposit_minor,
         notes: parsed.data.notes ?? null,
-        source: "manual",
+        source: parsed.data.source,
         created_by: auth.userId,
         checked_in_at: null,
         checked_out_at: null,
@@ -593,6 +738,15 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
           ...(parsed.data.guest_email !== undefined
             ? { guest_email: parsed.data.guest_email }
             : {}),
+          ...(parsed.data.adults !== undefined
+            ? { adults: parsed.data.adults }
+            : {}),
+          ...(parsed.data.children !== undefined
+            ? { children: parsed.data.children }
+            : {}),
+          ...(parsed.data.source !== undefined
+            ? { source: parsed.data.source }
+            : {}),
           ...(parsed.data.check_in_date !== undefined
             ? { check_in_date: parsed.data.check_in_date }
             : {}),
@@ -633,6 +787,19 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
       if (booking.status !== "booked") {
         return context.json({ error: "booking_not_open" }, 409);
       }
+      const room = await db
+        .selectFrom("rooms")
+        .select(["number", "status"])
+        .where("id", "=", booking.room_id)
+        .where("tenant_id", "=", auth.tenantId)
+        .executeTakeFirst();
+      if (!room) return context.json({ error: "room_not_found" }, 404);
+      if (room.status === "maintenance" || room.status === "cleaning") {
+        return context.json({ error: "room_unavailable" }, 409);
+      }
+      if (room.status === "occupied") {
+        return context.json({ error: "room_occupied" }, 409);
+      }
       const now = new Date().toISOString();
       await db.transaction().execute(async (trx) => {
         await trx
@@ -651,6 +818,17 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
           .where("id", "=", booking.room_id)
           .where("tenant_id", "=", auth.tenantId)
           .execute();
+      });
+      await notifyRoles(db, {
+        tenantId: auth.tenantId,
+        venueId: booking.venue_id,
+        roles: ["owner", "manager", "cashier", "housekeeping"],
+        type: "guest_checked_in",
+        title: `Guest checked in to Room ${room.number}`,
+        body: `${booking.guest_name} checked in to Room ${room.number}.`,
+        entityType: "booking",
+        entityId: booking.id,
+        view: "Rooms",
       });
       return context.json(await loadBooking(db, auth.tenantId, booking.id));
     },
@@ -676,6 +854,12 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
       if (totals.balance_minor > 0) {
         return context.json({ error: "balance_outstanding" }, 409);
       }
+      const room = await db
+        .selectFrom("rooms")
+        .select("number")
+        .where("id", "=", booking.room_id)
+        .where("tenant_id", "=", auth.tenantId)
+        .executeTakeFirst();
       const now = new Date().toISOString();
       await db.transaction().execute(async (trx) => {
         await trx
@@ -694,6 +878,17 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
           .where("id", "=", booking.room_id)
           .where("tenant_id", "=", auth.tenantId)
           .execute();
+      });
+      await notifyRoles(db, {
+        tenantId: auth.tenantId,
+        venueId: booking.venue_id,
+        roles: ["owner", "manager", "cashier", "housekeeping"],
+        type: "guest_checked_out",
+        title: `Room ${room?.number ?? ""} needs cleaning`,
+        body: `${booking.guest_name} checked out. Room ${room?.number ?? ""} is now waiting for housekeeping.`,
+        entityType: "booking",
+        entityId: booking.id,
+        view: "Rooms",
       });
       return context.json(await loadBooking(db, auth.tenantId, booking.id));
     },
@@ -746,6 +941,23 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
       if (!["booked", "checked_in"].includes(booking.status)) {
         return context.json({ error: "booking_closed" }, 409);
       }
+      if (parsed.data.idempotency_key) {
+        const existing = await db
+          .selectFrom("booking_payments")
+          .select("booking_id")
+          .where("tenant_id", "=", auth.tenantId)
+          .where("idempotency_key", "=", parsed.data.idempotency_key)
+          .executeTakeFirst();
+        if (existing) {
+          if (existing.booking_id !== booking.id) {
+            return context.json({ error: "idempotency_conflict" }, 409);
+          }
+          return context.json(
+            await loadBooking(db, auth.tenantId, booking.id),
+            200,
+          );
+        }
+      }
       const totals = await bookingTotals(db, auth.tenantId, booking);
       if (parsed.data.amount_minor > Math.max(0, totals.balance_minor)) {
         return context.json({ error: "amount_exceeds_balance" }, 400);
@@ -758,10 +970,29 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
         method: parsed.data.method,
         amount_minor: parsed.data.amount_minor,
         reference: parsed.data.reference ?? null,
+        notes: parsed.data.notes ?? null,
+        idempotency_key: parsed.data.idempotency_key ?? null,
         created_by: auth.userId,
         created_at: new Date().toISOString(),
       };
       await db.insertInto("booking_payments").values(row).execute();
+      const room = await db
+        .selectFrom("rooms")
+        .select("number")
+        .where("id", "=", booking.room_id)
+        .where("tenant_id", "=", auth.tenantId)
+        .executeTakeFirst();
+      await notifyRoles(db, {
+        tenantId: auth.tenantId,
+        venueId: booking.venue_id,
+        roles: ["owner", "manager", "cashier"],
+        type: "booking_payment_recorded",
+        title: `Payment recorded for Room ${room?.number ?? ""}`,
+        body: `KES ${(parsed.data.amount_minor / 100).toFixed(2)} recorded for ${booking.guest_name}.`,
+        entityType: "booking",
+        entityId: booking.id,
+        view: "Rooms",
+      });
       return context.json(await loadBooking(db, auth.tenantId, booking.id), 201);
     },
   );

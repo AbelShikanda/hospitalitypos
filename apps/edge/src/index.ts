@@ -89,7 +89,7 @@ async function drain() {
       tenantId: tenant.id,
       venueId: venue.id,
       version,
-      schemaVersion: 21,
+      schemaVersion: 23,
     }).catch(() => undefined);
   }
   await closeServer();
@@ -105,7 +105,7 @@ if (syncUrl && syncToken && tenant && venue) {
       tenantId: tenant.id,
       venueId: venue.id,
       version,
-      schemaVersion: 21,
+      schemaVersion: 23,
     }).catch(() => undefined);
   }, 30000).unref();
 }

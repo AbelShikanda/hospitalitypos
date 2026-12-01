@@ -63,7 +63,7 @@ it("seeds sample data idempotently without changing the default admin", async ()
   ]);
 
   expect(counts.map((row) => Number(row.count))).toEqual([
-    6, 15, 10, 9, 5, 2,
+    6, 15, 10, 9, 9, 7,
   ]);
   const admin = await db
     .selectFrom("users")
@@ -72,12 +72,50 @@ it("seeds sample data idempotently without changing the default admin", async ()
     .where("name", "=", "Admin")
     .executeTakeFirstOrThrow();
   expect(admin.must_change_pin).toBe(1);
-  const occupied = await db
+  const roomStatuses = await db
     .selectFrom("rooms")
-    .select("status")
+    .select(["number", "status"])
     .where("tenant_id", "=", tenant.id)
-    .where("number", "=", "101")
+    .orderBy("number")
+    .execute();
+  expect(roomStatuses).toEqual([
+    { number: "101", status: "occupied" },
+    { number: "102", status: "available" },
+    { number: "103", status: "cleaning" },
+    { number: "104", status: "maintenance" },
+    { number: "201", status: "available" },
+    { number: "202", status: "available" },
+    { number: "301", status: "available" },
+    { number: "302", status: "available" },
+    { number: "303", status: "occupied" },
+  ]);
+  const bookings = await db
+    .selectFrom("bookings")
+    .select(["guest_name", "status", "source"])
+    .where("tenant_id", "=", tenant.id)
+    .orderBy("guest_name")
+    .execute();
+  expect(bookings).toEqual([
+    { guest_name: "Amina Yusuf", status: "checked_in", source: "manual" },
+    { guest_name: "Brian Otieno", status: "booked", source: "phone" },
+    { guest_name: "Grace Wanjiku", status: "checked_in", source: "website" },
+    { guest_name: "John Kamau", status: "cancelled", source: "walk_in" },
+    { guest_name: "Lucy Achieng", status: "checked_out", source: "phone" },
+    { guest_name: "Peter Mwangi", status: "booked", source: "booking_com" },
+    { guest_name: "Sarah Njeri", status: "checked_out", source: "other" },
+  ]);
+  const bookingPayments = await db
+    .selectFrom("booking_payments")
+    .select(({ fn }) => fn.countAll<number>().as("count"))
+    .where("tenant_id", "=", tenant.id)
     .executeTakeFirstOrThrow();
-  expect(occupied.status).toBe("occupied");
+  expect(Number(bookingPayments.count)).toBe(3);
+  const roomOrders = await db
+    .selectFrom("orders")
+    .select(({ fn }) => fn.countAll<number>().as("count"))
+    .where("tenant_id", "=", tenant.id)
+    .where("booking_id", "is not", null)
+    .executeTakeFirstOrThrow();
+  expect(Number(roomOrders.count)).toBe(5);
   await db.destroy();
 });

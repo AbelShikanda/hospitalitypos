@@ -71,6 +71,9 @@ function pathAllowedForRole(
       path.startsWith("/api/shifts") ||
       path.startsWith("/api/rooms") ||
       path.startsWith("/api/bookings") ||
+      path.startsWith("/api/room-orders") ||
+      path.startsWith("/api/notifications") ||
+      (method === "POST" && /^\/api\/orders\/[^/]+\/delivery$/.test(path)) ||
       path === "/api/version" ||
       path === "/api/health"
     );
@@ -80,6 +83,7 @@ function pathAllowedForRole(
       path.startsWith("/api/auth") ||
       path.startsWith("/api/shifts") ||
       path.startsWith("/api/kds") ||
+      path.startsWith("/api/notifications") ||
       path === "/api/stations" ||
       path === "/api/version" ||
       path === "/api/health"

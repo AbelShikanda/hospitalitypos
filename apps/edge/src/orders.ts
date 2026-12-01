@@ -4,6 +4,7 @@ import {
   createOrderSchema,
   mergeOrderSchema,
   moveOrderSchema,
+  updateOrderDeliverySchema,
   updateOrderNotesSchema,
   updateOrderStatusSchema,
   sendOrderSchema,
@@ -22,6 +23,7 @@ import { kitchenTicketPayload } from "./kitchen-ticket.js";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
 import { publishEvent } from "./events.js";
+import { notifyRoles } from "./notifications.js";
 import { depleteStockForOrder, reverseStockForOrder } from "./stock.js";
 import { recordOutbox } from "./sync.js";
 
@@ -118,7 +120,7 @@ async function queueStationPrintJobs(
 
   const stations = await db
     .selectFrom("stations")
-    .select(["id", "name"])
+    .select(["id", "name", "type"])
     .where("tenant_id", "=", tenantId)
     .where("id", "in", [...stationItems.keys()])
     .execute();
@@ -134,7 +136,7 @@ async function queueStationPrintJobs(
         tenant_id: tenantId,
         venue_id: order.venue_id,
         order_id: order.id,
-        type: "kitchen",
+        type: station.type === "bar" ? "bar" : "kitchen",
         payload: JSON.stringify(
           kitchenTicketPayload(order, station.name, stationItemsForStation),
         ),
@@ -460,7 +462,14 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
         .executeTakeFirst();
 
       if (!table) return context.json({ error: "table_not_found" }, 404);
-      if (table.status === "occupied") {
+      const activeOrder = await db
+        .selectFrom("orders")
+        .select("id")
+        .where("tenant_id", "=", auth.tenantId)
+        .where("table_id", "=", table.id)
+        .where("status", "not in", ["closed", "voided"])
+        .executeTakeFirst();
+      if (table.status === "occupied" || activeOrder) {
         return context.json({ error: "table_occupied" }, 409);
       }
     }
@@ -475,27 +484,6 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
       return context.json({ error: priced.error }, 400);
     }
     const { lines } = priced;
-
-    if (booking) {
-      const stationIds = [
-        ...new Set(
-          lines.flatMap((line) =>
-            line.item.station_id ? [line.item.station_id] : [],
-          ),
-        ),
-      ];
-      const stationRows = stationIds.length
-        ? await db
-            .selectFrom("stations")
-            .select(["id", "type"])
-            .where("tenant_id", "=", auth.tenantId)
-            .where("id", "in", stationIds)
-            .execute()
-        : [];
-      if (stationRows.some((station) => station.type === "bar")) {
-        return context.json({ error: "bar_items_require_payment" }, 400);
-      }
-    }
 
     const totals = orderTotals(
       lines.map((line) => ({
@@ -543,6 +531,7 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
             venue_id: venue.id,
             table_id: table?.id ?? null,
             booking_id: booking?.id ?? null,
+            delivery_status: booking ? "pending" : null,
             number,
             status: "open",
             subtotal_minor: totals.subtotalMinor,
@@ -1137,6 +1126,15 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
       return context.json(order);
     }
 
+    const sourceTable = order.table_id
+      ? await db
+          .selectFrom("dining_tables")
+          .select("name")
+          .where("id", "=", order.table_id)
+          .where("tenant_id", "=", auth.tenantId)
+          .executeTakeFirst()
+      : null;
+
     let targetTable = null;
     if (targetTableId) {
       targetTable = await db
@@ -1148,7 +1146,15 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
         .executeTakeFirst();
 
       if (!targetTable) return context.json({ error: "table_not_found" }, 404);
-      if (targetTable.status !== "free") {
+      const targetOrder = await db
+        .selectFrom("orders")
+        .select("id")
+        .where("tenant_id", "=", auth.tenantId)
+        .where("table_id", "=", targetTable.id)
+        .where("status", "not in", ["closed", "voided"])
+        .where("id", "!=", order.id)
+        .executeTakeFirst();
+      if (targetTable.status !== "free" || targetOrder) {
         return context.json({ error: "table_unavailable" }, 409);
       }
     }
@@ -1166,6 +1172,15 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
         }
 
         if (targetTable) {
+          const current = await trx
+            .selectFrom("dining_tables")
+            .select("status")
+            .where("id", "=", targetTable.id)
+            .where("tenant_id", "=", auth.tenantId)
+            .executeTakeFirst();
+          if (current?.status !== "free") {
+            throw new Error("table_unavailable");
+          }
           await trx
             .updateTable("dining_tables")
             .set({ status: "occupied" })
@@ -1199,6 +1214,9 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
           .execute();
       });
     } catch (error) {
+      if (error instanceof Error && error.message === "table_unavailable") {
+        return context.json({ error: "table_unavailable" }, 409);
+      }
       if (input.idempotency_key) {
         const existingEvent = await db
           .selectFrom("order_events")
@@ -1218,7 +1236,20 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
     }
 
     const result = await loadOrder(db, auth.tenantId, order.id);
-    if (result) emitOrderEvent("table_moved", result);
+    if (result) {
+      emitOrderEvent("table_moved", result);
+      await notifyRoles(db, {
+        tenantId: auth.tenantId,
+        venueId: order.venue_id,
+        roles: ["owner", "manager", "cashier", "waiter"],
+        type: "table_transferred",
+        title: `${order.number} moved`,
+        body: `${order.number} moved from ${sourceTable?.name ?? "Takeaway"} to ${targetTable?.name ?? "Takeaway"}.`,
+        entityType: "order",
+        entityId: order.id,
+        view: "Tables",
+      });
+    }
     return context.json(result);
   });
 
@@ -1514,6 +1545,164 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
     return context.json(result);
   });
 
+  app.get(
+    "/api/room-orders",
+    requireAuth(db),
+    requireRole("owner", "manager", "cashier", "housekeeping"),
+    async (context) => {
+      const auth = context.get("auth");
+      const venue = await resolveVenue(
+        db,
+        auth.tenantId,
+        context.req.query("venue_id"),
+      );
+      if (!venue) return context.json({ error: "venue_not_found" }, 404);
+      const rows = await db
+        .selectFrom("orders")
+        .innerJoin("bookings", "bookings.id", "orders.booking_id")
+        .innerJoin("rooms", "rooms.id", "bookings.room_id")
+        .selectAll("orders")
+        .select([
+          "bookings.guest_name",
+          "bookings.check_in_date",
+          "bookings.check_out_date",
+          "rooms.number as room_number",
+        ])
+        .where("orders.tenant_id", "=", auth.tenantId)
+        .where("orders.venue_id", "=", venue.id)
+        .where("orders.status", "!=", "voided")
+        .orderBy("orders.created_at", "desc")
+        .limit(100)
+        .execute();
+
+      const orders = await Promise.all(
+        rows.map(async (row) => {
+          const full = await loadOrder(db, auth.tenantId, row.id);
+          if (!full) return null;
+          return {
+            ...full,
+            guest_name: row.guest_name,
+            room_number: row.room_number,
+            check_in_date: row.check_in_date,
+            check_out_date: row.check_out_date,
+          };
+        }),
+      );
+      return context.json(orders.filter(Boolean));
+    },
+  );
+
+  app.post(
+    "/api/orders/:id/delivery",
+    requireAuth(db),
+    requireRole("owner", "manager", "cashier", "housekeeping"),
+    async (context) => {
+      const body = await context.req.json().catch(() => null);
+      const parsed = updateOrderDeliverySchema.safeParse(body);
+      if (!parsed.success) {
+        return context.json({ error: "invalid_input" }, 400);
+      }
+      const auth = context.get("auth");
+      const order = await loadOrder(db, auth.tenantId, context.req.param("id"));
+      if (!order) return context.json({ error: "order_not_found" }, 404);
+      if (!order.booking_id) {
+        return context.json({ error: "not_room_order" }, 400);
+      }
+      if (order.status === "closed" || order.status === "voided") {
+        return context.json({ error: "order_closed" }, 409);
+      }
+      if (parsed.data.idempotency_key) {
+        const existing = await db
+          .selectFrom("order_events")
+          .select(["order_id", "type"])
+          .where("tenant_id", "=", auth.tenantId)
+          .where("idempotency_key", "=", parsed.data.idempotency_key)
+          .executeTakeFirst();
+        if (existing) {
+          if (existing.order_id !== order.id) {
+            return context.json({ error: "idempotency_conflict" }, 409);
+          }
+          return context.json(
+            await loadOrder(db, auth.tenantId, order.id),
+            200,
+          );
+        }
+      }
+      if (order.delivery_status === parsed.data.status) {
+        return context.json(order);
+      }
+      if (
+        parsed.data.status === "out_for_delivery" &&
+        !["ready", "preparing"].includes(order.delivery_status ?? "")
+      ) {
+        return context.json({ error: "order_not_ready" }, 409);
+      }
+
+      const now = new Date().toISOString();
+      await db.transaction().execute(async (trx) => {
+        await trx
+          .updateTable("orders")
+          .set({
+            delivery_status: parsed.data.status,
+            updated_at: now,
+          })
+          .where("id", "=", order.id)
+          .where("tenant_id", "=", auth.tenantId)
+          .execute();
+        await trx
+          .insertInto("order_events")
+          .values({
+            id: newId(),
+            tenant_id: auth.tenantId,
+            order_id: order.id,
+            type: "delivery_status",
+            data: JSON.stringify({
+              from: order.delivery_status,
+              to: parsed.data.status,
+            }),
+            idempotency_key: parsed.data.idempotency_key ?? null,
+            actor_user_id: auth.userId,
+            created_at: now,
+          })
+          .execute();
+      });
+
+      const result = await loadOrder(db, auth.tenantId, order.id);
+      if (result) {
+        emitOrderEvent("order_delivery_updated", result);
+        const info = await db
+          .selectFrom("bookings")
+          .innerJoin("rooms", "rooms.id", "bookings.room_id")
+          .select([
+            "bookings.guest_name",
+            "rooms.number as room_number",
+          ])
+          .where("bookings.id", "=", order.booking_id)
+          .where("bookings.tenant_id", "=", auth.tenantId)
+          .executeTakeFirst();
+        if (info) {
+          const delivered = parsed.data.status === "delivered";
+          await notifyRoles(db, {
+            tenantId: auth.tenantId,
+            venueId: order.venue_id,
+            roles: delivered
+              ? ["owner", "manager", "cashier", "kitchen"]
+              : ["owner", "manager", "cashier", "housekeeping"],
+            type: delivered ? "room_order_delivered" : "room_order_out_for_delivery",
+            title: delivered
+              ? `Room ${info.room_number} order delivered`
+              : `Room ${info.room_number} order out for delivery`,
+            body: `${order.number} for ${info.guest_name} is ${delivered ? "delivered" : "out for delivery"}.`,
+            entityType: "order",
+            entityId: order.id,
+            view: "Rooms",
+          });
+        }
+      }
+      return context.json(result);
+    },
+  );
+
   app.post("/api/orders/:id/status", requireAuth(db), async (context) => {
     const body = await context.req.json().catch(() => null);
     const parsed = updateOrderStatusSchema.safeParse(body);
@@ -1557,6 +1746,15 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
           updated_at: now,
           closed_at:
             next === "closed" || next === "voided" ? now : order.closed_at,
+          ...(order.booking_id && next === "preparing"
+            ? { delivery_status: "preparing" }
+            : {}),
+          ...(order.booking_id && next === "ready"
+            ? { delivery_status: "ready" }
+            : {}),
+          ...(order.booking_id && next === "served"
+            ? { delivery_status: "delivered" }
+            : {}),
         })
         .where("id", "=", order.id)
         .where("tenant_id", "=", auth.tenantId)
@@ -1605,6 +1803,37 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
     const result = await loadOrder(db, auth.tenantId, order.id);
     if (result) {
       emitOrderEvent(`order_${next}`, result);
+      if (order.booking_id && (next === "ready" || next === "served")) {
+        const info = await db
+          .selectFrom("bookings")
+          .innerJoin("rooms", "rooms.id", "bookings.room_id")
+          .select([
+            "bookings.guest_name",
+            "rooms.number as room_number",
+          ])
+          .where("bookings.id", "=", order.booking_id)
+          .where("bookings.tenant_id", "=", auth.tenantId)
+          .executeTakeFirst();
+        if (info) {
+          await notifyRoles(db, {
+            tenantId: auth.tenantId,
+            venueId: order.venue_id,
+            roles:
+              next === "ready"
+                ? ["owner", "manager", "cashier", "housekeeping"]
+                : ["owner", "manager", "cashier", "kitchen"],
+            type: next === "ready" ? "room_order_ready" : "room_order_delivered",
+            title:
+              next === "ready"
+                ? `Room ${info.room_number} order is ready`
+                : `Room ${info.room_number} order delivered`,
+            body: `${order.number} for ${info.guest_name} is ${next === "ready" ? "ready for delivery" : "delivered"}.`,
+            entityType: "order",
+            entityId: order.id,
+            view: "Rooms",
+          });
+        }
+      }
       await recordOutbox(db, {
         tenantId: auth.tenantId,
         venueId: order.venue_id,

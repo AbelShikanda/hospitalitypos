@@ -573,16 +573,28 @@ export const updateRoomSchema = z.object({
   notes: z.string().max(500).nullable().optional(),
 });
 
+export const bookingSourceSchema = z.enum([
+  "manual",
+  "walk_in",
+  "phone",
+  "website",
+  "booking_com",
+  "other",
+]);
+
 export const createBookingSchema = z.object({
   venue_id: ulid,
   room_id: ulid,
   guest_name: z.string().min(1).max(120),
   guest_phone: z.string().max(40).optional(),
   guest_email: z.string().email().max(160).optional(),
+  adults: z.number().int().min(1).max(20).default(1),
+  children: z.number().int().min(0).max(20).default(0),
   check_in_date: isoDate,
   check_out_date: isoDate,
   rate_minor: z.number().int().nonnegative(),
   deposit_minor: z.number().int().nonnegative().default(0),
+  source: bookingSourceSchema.default("manual"),
   notes: z.string().max(500).optional(),
 });
 
@@ -590,10 +602,13 @@ export const updateBookingSchema = z.object({
   guest_name: z.string().min(1).max(120).optional(),
   guest_phone: z.string().max(40).nullable().optional(),
   guest_email: z.string().email().max(160).nullable().optional(),
+  adults: z.number().int().min(1).max(20).optional(),
+  children: z.number().int().min(0).max(20).optional(),
   check_in_date: isoDate.optional(),
   check_out_date: isoDate.optional(),
   rate_minor: z.number().int().nonnegative().optional(),
   deposit_minor: z.number().int().nonnegative().optional(),
+  source: bookingSourceSchema.optional(),
   notes: z.string().max(500).nullable().optional(),
 });
 
@@ -601,6 +616,8 @@ export const bookingPaymentSchema = z.object({
   method: paymentMethodSchema,
   amount_minor: z.number().int().positive(),
   reference: z.string().max(120).optional(),
+  notes: z.string().max(500).optional(),
+  idempotency_key: z.string().min(8).max(128).optional(),
 });
 
 export const createBookingChannelSchema = z.object({
@@ -613,12 +630,75 @@ export const updateBookingChannelSchema = z.object({
   is_active: z.boolean().optional(),
 });
 
+export const reservationStatusSchema = z.enum([
+  "reserved",
+  "confirmed",
+  "arrived",
+  "seated",
+  "cancelled",
+  "no_show",
+  "expired",
+]);
+
+const isoTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+export const createReservationSchema = z.object({
+  venue_id: ulid,
+  table_id: ulid.nullable().optional(),
+  guest_name: z.string().min(1).max(120),
+  guest_phone: z.string().max(40).optional(),
+  guest_email: z.string().email().max(160).optional(),
+  party_size: z.number().int().min(1).max(100).default(1),
+  reservation_date: isoDate,
+  reservation_time: isoTime,
+  status: z.enum(["reserved", "confirmed"]).default("reserved"),
+  notes: z.string().max(500).optional(),
+});
+
+export const updateReservationSchema = z.object({
+  table_id: ulid.nullable().optional(),
+  guest_name: z.string().min(1).max(120).optional(),
+  guest_phone: z.string().max(40).nullable().optional(),
+  guest_email: z.string().email().max(160).nullable().optional(),
+  party_size: z.number().int().min(1).max(100).optional(),
+  reservation_date: isoDate.optional(),
+  reservation_time: isoTime.optional(),
+  status: reservationStatusSchema.optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+export const reservationSchema = z.object({
+  id: ulid,
+  tenant_id: ulid,
+  venue_id: ulid,
+  table_id: ulid.nullable(),
+  table_name: z.string().nullable(),
+  area_name: z.string().nullable(),
+  guest_name: z.string(),
+  guest_phone: z.string().nullable(),
+  guest_email: z.string().nullable(),
+  party_size: z.number().int(),
+  reservation_date: z.string(),
+  reservation_time: z.string(),
+  status: reservationStatusSchema,
+  notes: z.string().nullable(),
+  created_by: ulid.nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+export type CreateReservation = z.infer<typeof createReservationSchema>;
+export type UpdateReservation = z.infer<typeof updateReservationSchema>;
+export type Reservation = z.infer<typeof reservationSchema>;
+
 export const externalBookingSchema = z
   .object({
     external_ref: z.string().min(1).max(120),
     guest_name: z.string().min(1).max(120),
     guest_phone: z.string().max(40).optional(),
     guest_email: z.string().email().max(160).optional(),
+    adults: z.number().int().min(1).max(20).default(1),
+    children: z.number().int().min(0).max(20).default(0),
     check_in_date: isoDate,
     check_out_date: isoDate,
     room_id: ulid.optional(),
@@ -663,6 +743,16 @@ export const moveOrderSchema = z.object({
 
 export const mergeOrderSchema = z.object({
   target_order_id: ulid,
+  idempotency_key: z.string().min(8).max(128).optional(),
+});
+
+export const orderDeliveryStatusSchema = z.enum([
+  "out_for_delivery",
+  "delivered",
+]);
+
+export const updateOrderDeliverySchema = z.object({
+  status: orderDeliveryStatusSchema,
   idempotency_key: z.string().min(8).max(128).optional(),
 });
 

@@ -175,6 +175,7 @@ export interface OrdersTable {
   discount_reason: string | null;
   idempotency_key: string | null;
   booking_id: string | null;
+  delivery_status: string | null;
   opened_by: string | null;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -473,6 +474,8 @@ export interface BookingsTable {
   guest_name: string;
   guest_phone: string | null;
   guest_email: string | null;
+  adults: number;
+  children: number;
   check_in_date: string;
   check_out_date: string;
   status: string;
@@ -507,8 +510,60 @@ export interface BookingPaymentsTable {
   method: string;
   amount_minor: number;
   reference: string | null;
+  notes: string | null;
+  idempotency_key: string | null;
   created_by: string | null;
   created_at: Timestamp;
+}
+
+export interface NotificationsTable {
+  id: string;
+  tenant_id: string;
+  venue_id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  body: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  view: string | null;
+  read_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+
+export interface AuditEventsTable {
+  id: string;
+  tenant_id: string;
+  venue_id: string | null;
+  user_id: string | null;
+  method: string;
+  path: string;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  status_code: number;
+  success: number;
+  details: string | null;
+  created_at: Timestamp;
+}
+
+export interface ReservationsTable {
+  id: string;
+  tenant_id: string;
+  venue_id: string;
+  table_id: string | null;
+  guest_name: string;
+  guest_phone: string | null;
+  guest_email: string | null;
+  party_size: number;
+  reservation_date: string;
+  reservation_time: string;
+  status: string;
+  notes: string | null;
+  created_by: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
 }
 
 export interface Database {
@@ -555,4 +610,7 @@ export interface Database {
   bookings: BookingsTable;
   booking_payments: BookingPaymentsTable;
   booking_channels: BookingChannelsTable;
+  notifications: NotificationsTable;
+  audit_events: AuditEventsTable;
+  reservations: ReservationsTable;
 }

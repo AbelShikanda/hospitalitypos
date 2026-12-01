@@ -2,6 +2,7 @@ import type { Kysely } from "kysely";
 import type { Database } from "./schema.js";
 
 export { createDb } from "./dialect.js";
+export { sql } from "kysely";
 export type { Dialect, DbConfig } from "./dialect.js";
 export type Db = Kysely<Database>;
 export { migrate } from "./migrate.js";
@@ -27,4 +28,6 @@ export type {
   OrderItemsTable,
   OrderItemModifiersTable,
   OrderEventsTable,
+  AuditEventsTable,
+  ReservationsTable,
 } from "./schema.js";

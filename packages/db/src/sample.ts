@@ -216,11 +216,45 @@ const ROOM_TYPES = [
 ] as const;
 
 const ROOMS = [
-  { number: "101", type: "Standard", floor: "1" },
-  { number: "102", type: "Standard", floor: "1" },
-  { number: "201", type: "Deluxe", floor: "2" },
-  { number: "202", type: "Deluxe", floor: "2" },
-  { number: "301", type: "Suite", floor: "3" },
+  { number: "101", type: "Standard", floor: "1", status: "available", notes: null },
+  { number: "102", type: "Standard", floor: "1", status: "available", notes: null },
+  {
+    number: "103",
+    type: "Standard",
+    floor: "1",
+    status: "cleaning",
+    notes: "Guest checked out; deep clean in progress",
+  },
+  {
+    number: "104",
+    type: "Standard",
+    floor: "1",
+    status: "maintenance",
+    notes: "Air conditioner service",
+  },
+  { number: "201", type: "Deluxe", floor: "2", status: "available", notes: null },
+  {
+    number: "202",
+    type: "Deluxe",
+    floor: "2",
+    status: "available",
+    notes: "Quiet room away from the lift",
+  },
+  {
+    number: "301",
+    type: "Suite",
+    floor: "3",
+    status: "available",
+    notes: "Long-stay suite",
+  },
+  { number: "302", type: "Suite", floor: "3", status: "available", notes: null },
+  {
+    number: "303",
+    type: "Suite",
+    floor: "3",
+    status: "occupied",
+    notes: "Room-service demo suite",
+  },
 ] as const;
 
 function dateOffset(days: number): string {
@@ -605,6 +639,7 @@ async function ensureRooms(
   db: Kysely<Database>,
   tenantId: string,
   venueId: string,
+  stationIds: Record<string, string>,
   now: string,
 ): Promise<void> {
   const typeIds = new Map<string, string>();
@@ -663,8 +698,8 @@ async function ensureRooms(
           room_type_id: typeId,
           number: room.number,
           floor: room.floor,
-          status: "available",
-          notes: null,
+          status: room.status,
+          notes: room.notes,
           created_at: now,
           updated_at: now,
         })
@@ -673,83 +708,474 @@ async function ensureRooms(
   }
 
   const room101 = roomIds.get("101");
+  const room103 = roomIds.get("103");
+  const room104 = roomIds.get("104");
   const room201 = roomIds.get("201");
-  if (!room101 || !room201) return;
+  const room202 = roomIds.get("202");
+  const room301 = roomIds.get("301");
+  const room302 = roomIds.get("302");
+  const room303 = roomIds.get("303");
+  if (
+    !room101 ||
+    !room103 ||
+    !room104 ||
+    !room201 ||
+    !room202 ||
+    !room301 ||
+    !room302 ||
+    !room303
+  )
+    return;
 
-  const inHouse = await db
-    .selectFrom("bookings")
-    .select("id")
-    .where("tenant_id", "=", tenantId)
-    .where("venue_id", "=", venueId)
-    .where("guest_name", "=", "Amina Yusuf")
-    .where("check_in_date", "=", dateOffset(0))
-    .executeTakeFirst();
-  if (!inHouse) {
+  const daysAgo = (days: number): string =>
+    new Date(Date.now() - days * 86_400_000).toISOString();
+  const minutesAgo = (minutes: number): string =>
+    new Date(Date.now() - minutes * 60_000).toISOString();
+
+  type SampleBookingStatus =
+    | "booked"
+    | "checked_in"
+    | "checked_out"
+    | "cancelled";
+  type SampleBooking = {
+    roomId: string;
+    guestName: string;
+    guestPhone: string;
+    guestEmail: string;
+    adults: number;
+    children: number;
+    checkInDate: string;
+    checkOutDate: string;
+    status: SampleBookingStatus;
+    rateMinor: number;
+    depositMinor: number;
+    notes: string;
+    source: string;
+    checkedInAt: string | null;
+    checkedOutAt: string | null;
+    createdAt?: string;
+  };
+
+  async function ensureBooking(booking: SampleBooking): Promise<string> {
+    const existing = await db
+      .selectFrom("bookings")
+      .select("id")
+      .where("tenant_id", "=", tenantId)
+      .where("venue_id", "=", venueId)
+      .where("guest_name", "=", booking.guestName)
+      .executeTakeFirst();
+    if (existing) {
+      await db
+        .updateTable("bookings")
+        .set({
+          room_id: booking.roomId,
+          guest_phone: booking.guestPhone,
+          guest_email: booking.guestEmail,
+          adults: booking.adults,
+          children: booking.children,
+          check_in_date: booking.checkInDate,
+          check_out_date: booking.checkOutDate,
+          status: booking.status,
+          rate_minor: booking.rateMinor,
+          deposit_minor: booking.depositMinor,
+          notes: booking.notes,
+          source: booking.source,
+          checked_in_at: booking.checkedInAt,
+          checked_out_at: booking.checkedOutAt,
+          updated_at: now,
+        })
+        .where("id", "=", existing.id)
+        .execute();
+      return existing.id;
+    }
+    const id = ulid();
     await db
       .insertInto("bookings")
+      .values({
+        id,
+        tenant_id: tenantId,
+        venue_id: venueId,
+        room_id: booking.roomId,
+        guest_name: booking.guestName,
+        guest_phone: booking.guestPhone,
+        guest_email: booking.guestEmail,
+        adults: booking.adults,
+        children: booking.children,
+        check_in_date: booking.checkInDate,
+        check_out_date: booking.checkOutDate,
+        status: booking.status,
+        rate_minor: booking.rateMinor,
+        deposit_minor: booking.depositMinor,
+        notes: booking.notes,
+        source: booking.source,
+        created_by: null,
+        checked_in_at: booking.checkedInAt,
+        checked_out_at: booking.checkedOutAt,
+        created_at: booking.createdAt ?? now,
+        updated_at: now,
+      })
+      .execute();
+    return id;
+  }
+
+  type SamplePayment = {
+    bookingId: string;
+    method: string;
+    amountMinor: number;
+    reference: string;
+    notes: string;
+    createdAt: string;
+  };
+
+  async function ensurePayment(payment: SamplePayment): Promise<void> {
+    const existing = await db
+      .selectFrom("booking_payments")
+      .select("id")
+      .where("tenant_id", "=", tenantId)
+      .where("booking_id", "=", payment.bookingId)
+      .where("reference", "=", payment.reference)
+      .executeTakeFirst();
+    if (existing) return;
+    await db
+      .insertInto("booking_payments")
       .values({
         id: ulid(),
         tenant_id: tenantId,
         venue_id: venueId,
-        room_id: room101,
-        guest_name: "Amina Yusuf",
-        guest_phone: "+254711222333",
-        guest_email: "amina@example.com",
-        check_in_date: dateOffset(0),
-        check_out_date: dateOffset(2),
-        status: "checked_in",
-        rate_minor: 850000,
-        deposit_minor: 1700000,
-        notes: "Sample in-house guest",
-        source: "manual",
+        booking_id: payment.bookingId,
+        method: payment.method,
+        amount_minor: payment.amountMinor,
+        reference: payment.reference,
+        notes: payment.notes,
+        idempotency_key: `sample-${payment.reference}`,
         created_by: null,
-        checked_in_at: now,
-        checked_out_at: null,
-        created_at: now,
-        updated_at: now,
+        created_at: payment.createdAt,
       })
-      .execute();
-    await db
-      .updateTable("rooms")
-      .set({ status: "occupied", updated_at: now })
-      .where("id", "=", room101)
       .execute();
   }
 
-  const future = await db
-    .selectFrom("bookings")
-    .select("id")
+  const menuItems = await db
+    .selectFrom("menu_items")
+    .select([
+      "id",
+      "name",
+      "price_minor",
+      "tax_rate",
+      "course",
+      "station_id",
+    ])
     .where("tenant_id", "=", tenantId)
-    .where("venue_id", "=", venueId)
-    .where("guest_name", "=", "Brian Otieno")
-    .where("check_in_date", "=", dateOffset(3))
-    .executeTakeFirst();
-  if (!future) {
+    .execute();
+  const menuByName = new Map(menuItems.map((item) => [item.name, item]));
+
+  type SampleRoomOrder = {
+    number: string;
+    bookingId: string;
+    status: string;
+    deliveryStatus: string;
+    items: { name: string; quantity: number }[];
+    createdAt: string;
+  };
+
+  async function ensureRoomOrder(order: SampleRoomOrder): Promise<void> {
+    const existing = await db
+      .selectFrom("orders")
+      .select("id")
+      .where("tenant_id", "=", tenantId)
+      .where("venue_id", "=", venueId)
+      .where("number", "=", order.number)
+      .executeTakeFirst();
+    if (existing) return;
+    const lines = order.items.flatMap((item) => {
+      const menuItem = menuByName.get(item.name);
+      if (!menuItem) return [];
+      return [
+        {
+          menuItem,
+          quantity: item.quantity,
+          lineTotal: menuItem.price_minor * item.quantity,
+        },
+      ];
+    });
+    if (lines.length === 0) return;
+    const total = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+    const tax = Math.round((total * 16) / 116);
+    const id = ulid();
     await db
-      .insertInto("bookings")
+      .insertInto("orders")
       .values({
-        id: ulid(),
+        id,
         tenant_id: tenantId,
         venue_id: venueId,
-        room_id: room201,
-        guest_name: "Brian Otieno",
-        guest_phone: "+254722333444",
-        guest_email: "brian@example.com",
-        check_in_date: dateOffset(3),
-        check_out_date: dateOffset(5),
-        status: "booked",
-        rate_minor: 1250000,
-        deposit_minor: 0,
-        notes: "Sample future booking",
-        source: "manual",
-        created_by: null,
-        checked_in_at: null,
-        checked_out_at: null,
-        created_at: now,
-        updated_at: now,
+        table_id: null,
+        number: order.number,
+        status: order.status,
+        subtotal_minor: total - tax,
+        tax_minor: tax,
+        total_minor: total,
+        notes: "Sample room service order",
+        discount_minor: 0,
+        discount_reason: null,
+        idempotency_key: `sample-room-order-${order.number}`,
+        booking_id: order.bookingId,
+        delivery_status: order.deliveryStatus,
+        opened_by: null,
+        created_at: order.createdAt,
+        updated_at: order.createdAt,
+        closed_at: order.status === "served" ? order.createdAt : null,
       })
       .execute();
+    const itemStatus =
+      order.status === "served"
+        ? "served"
+        : order.status === "ready"
+          ? "ready"
+          : "sent";
+    await db
+      .insertInto("order_items")
+      .values(
+        lines.map((line) => ({
+          id: ulid(),
+          tenant_id: tenantId,
+          order_id: id,
+          item_id: line.menuItem.id,
+          name_snapshot: line.menuItem.name,
+          unit_price_minor: line.menuItem.price_minor,
+          quantity: line.quantity,
+          tax_rate: line.menuItem.tax_rate,
+          course: line.menuItem.course,
+          station_id: line.menuItem.station_id,
+          line_total_minor: line.lineTotal,
+          notes: null,
+          status: itemStatus,
+          created_at: order.createdAt,
+        })),
+      )
+      .execute();
   }
+
+  const aminaId = await ensureBooking({
+    roomId: room101,
+    guestName: "Amina Yusuf",
+    guestPhone: "+254711222333",
+    guestEmail: "amina@example.com",
+    adults: 2,
+    children: 0,
+    checkInDate: dateOffset(0),
+    checkOutDate: dateOffset(2),
+    status: "checked_in",
+    rateMinor: 850000,
+    depositMinor: 1700000,
+    notes: "In-house guest; room deposit paid, coffee charged to room.",
+    source: "manual",
+    checkedInAt: now,
+    checkedOutAt: null,
+  });
+  await db
+    .updateTable("rooms")
+    .set({ status: "occupied", updated_at: now })
+    .where("id", "=", room101)
+    .execute();
+
+  await ensureBooking({
+    roomId: room201,
+    guestName: "Brian Otieno",
+    guestPhone: "+254722333444",
+    guestEmail: "brian@example.com",
+    adults: 1,
+    children: 0,
+    checkInDate: dateOffset(3),
+    checkOutDate: dateOffset(5),
+    status: "booked",
+    rateMinor: 1250000,
+    depositMinor: 0,
+    notes: "Future booking; awaiting deposit.",
+    source: "phone",
+    checkedInAt: null,
+    checkedOutAt: null,
+  });
+  await db
+    .updateTable("rooms")
+    .set({ status: "available", updated_at: now })
+    .where("id", "=", room201)
+    .execute();
+
+  const graceId = await ensureBooking({
+    roomId: room303,
+    guestName: "Grace Wanjiku",
+    guestPhone: "+254733444555",
+    guestEmail: "grace@example.com",
+    adults: 2,
+    children: 1,
+    checkInDate: dateOffset(0),
+    checkOutDate: dateOffset(3),
+    status: "checked_in",
+    rateMinor: 2200000,
+    depositMinor: 500000,
+    notes: "Suite guest; room service charges and partial payment.",
+    source: "website",
+    checkedInAt: now,
+    checkedOutAt: null,
+  });
+  await db
+    .updateTable("rooms")
+    .set({ status: "occupied", updated_at: now })
+    .where("id", "=", room303)
+    .execute();
+
+  await ensureBooking({
+    roomId: room302,
+    guestName: "Peter Mwangi",
+    guestPhone: "+254744555666",
+    guestEmail: "peter@example.com",
+    adults: 2,
+    children: 0,
+    checkInDate: dateOffset(1),
+    checkOutDate: dateOffset(4),
+    status: "booked",
+    rateMinor: 2200000,
+    depositMinor: 1000000,
+    notes: "OTA booking; balance due at check-in.",
+    source: "booking_com",
+    checkedInAt: null,
+    checkedOutAt: null,
+  });
+  await db
+    .updateTable("rooms")
+    .set({ status: "available", updated_at: now })
+    .where("id", "=", room302)
+    .execute();
+
+  await ensureBooking({
+    roomId: room103,
+    guestName: "Lucy Achieng",
+    guestPhone: "+254755666777",
+    guestEmail: "lucy@example.com",
+    adults: 2,
+    children: 0,
+    checkInDate: dateOffset(-2),
+    checkOutDate: dateOffset(-1),
+    status: "checked_out",
+    rateMinor: 850000,
+    depositMinor: 850000,
+    notes: "Checked out; room awaiting housekeeping.",
+    source: "phone",
+    checkedInAt: daysAgo(2),
+    checkedOutAt: daysAgo(1),
+    createdAt: daysAgo(4),
+  });
+  await db
+    .updateTable("rooms")
+    .set({ status: "cleaning", updated_at: now })
+    .where("id", "=", room103)
+    .execute();
+
+  const sarahId = await ensureBooking({
+    roomId: room202,
+    guestName: "Sarah Njeri",
+    guestPhone: "+254766777888",
+    guestEmail: "sarah@example.com",
+    adults: 1,
+    children: 0,
+    checkInDate: dateOffset(-5),
+    checkOutDate: dateOffset(-4),
+    status: "checked_out",
+    rateMinor: 850000,
+    depositMinor: 0,
+    notes: "Settled in cash at checkout.",
+    source: "other",
+    checkedInAt: daysAgo(5),
+    checkedOutAt: daysAgo(4),
+    createdAt: daysAgo(8),
+  });
+
+  await ensureBooking({
+    roomId: room202,
+    guestName: "John Kamau",
+    guestPhone: "+254777888999",
+    guestEmail: "john@example.com",
+    adults: 2,
+    children: 0,
+    checkInDate: dateOffset(10),
+    checkOutDate: dateOffset(12),
+    status: "cancelled",
+    rateMinor: 850000,
+    depositMinor: 0,
+    notes: "Cancelled by guest; no deposit taken.",
+    source: "walk_in",
+    checkedInAt: null,
+    checkedOutAt: null,
+    createdAt: daysAgo(1),
+  });
+
+  await ensurePayment({
+    bookingId: graceId,
+    method: "mpesa_manual",
+    amountMinor: 1000000,
+    reference: "SAMPLE-GRACE-MPESA",
+    notes: "M-Pesa part-payment",
+    createdAt: daysAgo(1),
+  });
+  await ensurePayment({
+    bookingId: graceId,
+    method: "cash",
+    amountMinor: 250000,
+    reference: "SAMPLE-GRACE-CASH",
+    notes: "Cash part-payment",
+    createdAt: minutesAgo(90),
+  });
+  await ensurePayment({
+    bookingId: sarahId,
+    method: "cash",
+    amountMinor: 850000,
+    reference: "SAMPLE-SARAH-CASH",
+    notes: "Settled at checkout",
+    createdAt: daysAgo(4),
+  });
+
+  await ensureRoomOrder({
+    number: "#RS-1001",
+    bookingId: aminaId,
+    status: "served",
+    deliveryStatus: "delivered",
+    items: [{ name: "Coffee", quantity: 1 }],
+    createdAt: minutesAgo(180),
+  });
+  await ensureRoomOrder({
+    number: "#RS-1002",
+    bookingId: aminaId,
+    status: "sent",
+    deliveryStatus: "pending",
+    items: [{ name: "Bottled Water", quantity: 2 }],
+    createdAt: minutesAgo(15),
+  });
+  await ensureRoomOrder({
+    number: "#RS-1003",
+    bookingId: graceId,
+    status: "ready",
+    deliveryStatus: "ready",
+    items: [
+      { name: "Nyama Choma", quantity: 1 },
+      { name: "Soda", quantity: 1 },
+    ],
+    createdAt: minutesAgo(20),
+  });
+  await ensureRoomOrder({
+    number: "#RS-1004",
+    bookingId: graceId,
+    status: "ready",
+    deliveryStatus: "out_for_delivery",
+    items: [{ name: "Fruit Platter", quantity: 1 }],
+    createdAt: minutesAgo(35),
+  });
+  await ensureRoomOrder({
+    number: "#RS-1005",
+    bookingId: graceId,
+    status: "preparing",
+    deliveryStatus: "preparing",
+    items: [{ name: "Beef Burger", quantity: 1 }],
+    createdAt: minutesAgo(8),
+  });
 }
 
 export async function seedSamples(db: Kysely<Database>): Promise<void> {
@@ -782,5 +1208,5 @@ export async function seedSamples(db: Kysely<Database>): Promise<void> {
   await ensureStaff(db, tenant.id, now);
   await ensureMenu(db, tenant.id, venue.id, stationIds, now);
   await ensureStock(db, tenant.id, venue.id, now);
-  await ensureRooms(db, tenant.id, venue.id, now);
+  await ensureRooms(db, tenant.id, venue.id, stationIds, now);
 }

@@ -1319,6 +1319,172 @@ const updateSettings: Migration = {
   },
 };
 
+
+const roomOperationsAndNotifications: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("adults", "integer", (column) =>
+        column.notNull().defaultTo(1),
+      )
+      .execute();
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("children", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .execute();
+
+    await db.schema
+      .alterTable("booking_payments")
+      .addColumn("notes", "text")
+      .execute();
+    await db.schema
+      .alterTable("booking_payments")
+      .addColumn("idempotency_key", "varchar(128)")
+      .execute();
+    await db.schema
+      .createIndex("booking_payments_tenant_idempotency_uidx")
+      .ifNotExists()
+      .on("booking_payments")
+      .columns(["tenant_id", "idempotency_key"])
+      .unique()
+      .execute();
+
+    await db.schema
+      .alterTable("orders")
+      .addColumn("delivery_status", "varchar(30)")
+      .execute();
+    await db.schema
+      .createIndex("orders_tenant_booking_idx")
+      .ifNotExists()
+      .on("orders")
+      .columns(["tenant_id", "booking_id"])
+      .execute();
+
+    await db.schema
+      .createTable("notifications")
+      .ifNotExists()
+      .addColumn("id", "char(26)", (column) => column.primaryKey().notNull())
+      .addColumn("tenant_id", "char(26)", (column) => column.notNull())
+      .addColumn("venue_id", "char(26)", (column) => column.notNull())
+      .addColumn("user_id", "char(26)", (column) => column.notNull())
+      .addColumn("type", "varchar(40)", (column) => column.notNull())
+      .addColumn("title", "varchar(160)", (column) => column.notNull())
+      .addColumn("body", "text", (column) => column.notNull())
+      .addColumn("entity_type", "varchar(30)")
+      .addColumn("entity_id", "char(26)")
+      .addColumn("view", "varchar(30)")
+      .addColumn("read_at", "timestamp")
+      .addColumn("created_at", "timestamp", (column) => column.notNull())
+      .execute();
+
+    await db.schema
+      .createIndex("notifications_tenant_user_created_idx")
+      .ifNotExists()
+      .on("notifications")
+      .columns(["tenant_id", "user_id", "created_at"])
+      .execute();
+    await db.schema
+      .createIndex("notifications_tenant_user_read_idx")
+      .ifNotExists()
+      .on("notifications")
+      .columns(["tenant_id", "user_id", "read_at"])
+      .execute();
+  },
+
+  async down(db: Kysely<any>) {
+    await db.schema.dropTable("notifications").ifExists().execute();
+    await db.schema.dropIndex("orders_tenant_booking_idx").ifExists().execute();
+    await db.schema.alterTable("orders").dropColumn("delivery_status").execute();
+    await db.schema
+      .dropIndex("booking_payments_tenant_idempotency_uidx")
+      .ifExists()
+      .execute();
+    await db.schema
+      .alterTable("booking_payments")
+      .dropColumn("idempotency_key")
+      .execute();
+    await db.schema.alterTable("booking_payments").dropColumn("notes").execute();
+    await db.schema.alterTable("bookings").dropColumn("children").execute();
+    await db.schema.alterTable("bookings").dropColumn("adults").execute();
+  },
+};
+
+
+const auditsAndReservations: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema
+      .createTable("audit_events")
+      .ifNotExists()
+      .addColumn("id", "char(26)", (column) => column.primaryKey().notNull())
+      .addColumn("tenant_id", "char(26)", (column) => column.notNull())
+      .addColumn("venue_id", "char(26)")
+      .addColumn("user_id", "char(26)")
+      .addColumn("method", "varchar(10)", (column) => column.notNull())
+      .addColumn("path", "varchar(240)", (column) => column.notNull())
+      .addColumn("action", "varchar(80)", (column) => column.notNull())
+      .addColumn("entity_type", "varchar(40)")
+      .addColumn("entity_id", "varchar(80)")
+      .addColumn("status_code", "integer", (column) => column.notNull())
+      .addColumn("success", "integer", (column) => column.notNull())
+      .addColumn("details", "text")
+      .addColumn("created_at", "timestamp", (column) => column.notNull())
+      .execute();
+
+    await db.schema
+      .createIndex("audit_events_tenant_created_idx")
+      .ifNotExists()
+      .on("audit_events")
+      .columns(["tenant_id", "created_at"])
+      .execute();
+    await db.schema
+      .createIndex("audit_events_tenant_venue_created_idx")
+      .ifNotExists()
+      .on("audit_events")
+      .columns(["tenant_id", "venue_id", "created_at"])
+      .execute();
+
+    await db.schema
+      .createTable("reservations")
+      .ifNotExists()
+      .addColumn("id", "char(26)", (column) => column.primaryKey().notNull())
+      .addColumn("tenant_id", "char(26)", (column) => column.notNull())
+      .addColumn("venue_id", "char(26)", (column) => column.notNull())
+      .addColumn("table_id", "char(26)")
+      .addColumn("guest_name", "varchar(120)", (column) => column.notNull())
+      .addColumn("guest_phone", "varchar(40)")
+      .addColumn("guest_email", "varchar(160)")
+      .addColumn("party_size", "integer", (column) => column.notNull().defaultTo(1))
+      .addColumn("reservation_date", "varchar(10)", (column) => column.notNull())
+      .addColumn("reservation_time", "varchar(5)", (column) => column.notNull())
+      .addColumn("status", "varchar(20)", (column) => column.notNull().defaultTo("reserved"))
+      .addColumn("notes", "text")
+      .addColumn("created_by", "char(26)")
+      .addColumn("created_at", "timestamp", (column) => column.notNull())
+      .addColumn("updated_at", "timestamp", (column) => column.notNull())
+      .execute();
+
+    await db.schema
+      .createIndex("reservations_tenant_venue_date_idx")
+      .ifNotExists()
+      .on("reservations")
+      .columns(["tenant_id", "venue_id", "reservation_date", "reservation_time"])
+      .execute();
+    await db.schema
+      .createIndex("reservations_tenant_table_date_idx")
+      .ifNotExists()
+      .on("reservations")
+      .columns(["tenant_id", "table_id", "reservation_date"])
+      .execute();
+  },
+
+  async down(db: Kysely<any>) {
+    await db.schema.dropTable("reservations").ifExists().execute();
+    await db.schema.dropTable("audit_events").ifExists().execute();
+  },
+};
+
 const migrations: Record<string, Migration> = {
   "001_initial": initial,
   "002_sessions": sessions,
@@ -1341,6 +1507,8 @@ const migrations: Record<string, Migration> = {
   "019_rooms_and_bookings": roomsAndBookings,
   "020_booking_channels": bookingChannels,
   "021_update_settings": updateSettings,
+  "022_room_operations_and_notifications": roomOperationsAndNotifications,
+  "023_audit_and_reservations": auditsAndReservations,
 };
 
 export const migrationProvider: MigrationProvider = {

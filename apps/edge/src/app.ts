@@ -27,15 +27,18 @@ import {
   setSessionCookie,
   type AppEnv,
 } from "./auth.js";
+import { auditMiddleware, registerAuditRoutes } from "./audit.js";
 import { registerBookingApiRoutes } from "./booking-api.js";
 import { registerFloorRoutes } from "./floor.js";
 import { registerFeedbackRoutes } from "./feedback.js";
 import { registerKdsRoutes } from "./kds.js";
 import { registerMenuRoutes } from "./menu.js";
+import { registerNotificationRoutes } from "./notifications.js";
 import { registerOrderRoutes } from "./orders.js";
 import { registerPaymentRoutes } from "./payments.js";
 import { registerPrintRoutes } from "./print.js";
 import { registerReportRoutes } from "./reports.js";
+import { registerReservationRoutes } from "./reservations.js";
 import { registerRoomRoutes } from "./rooms.js";
 import { registerSettingsRoutes } from "./settings.js";
 import { registerStaffRoutes } from "./staff.js";
@@ -116,13 +119,14 @@ export function createEdgeApp({
   const build = new Date().toISOString();
 
   app.use("/api/*", cors());
+  app.use("/api/*", auditMiddleware(db));
 
   app.get("/api/health", (context) =>
     context.json({ status: "ok", mode: "edge", version }),
   );
 
   app.get("/api/version", (context) =>
-    context.json({ app: version, edge: version, schema: 21, build }),
+    context.json({ app: version, edge: version, schema: 23, build }),
   );
 
   app.get("/api/bootstrap", async (context) => {
@@ -335,6 +339,7 @@ export function createEdgeApp({
   );
 
   registerMenuRoutes(app, db);
+  registerNotificationRoutes(app, db);
   registerFloorRoutes(app, db);
   registerSettingsRoutes(app, db);
   registerStaffRoutes(app, db);
@@ -346,7 +351,9 @@ export function createEdgeApp({
   registerShiftRoutes(app, db);
   registerStockRoutes(app, db);
   registerReportRoutes(app, db);
+  registerReservationRoutes(app, db);
   registerRoomRoutes(app, db);
+  registerAuditRoutes(app, db);
   registerBookingApiRoutes(app, db);
   registerEdgeSyncRoutes(app, db);
   registerSystemRoutes(app, db, lifecycle);

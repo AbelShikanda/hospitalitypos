@@ -2934,13 +2934,21 @@ describe("menu, floor and orders", () => {
       body: JSON.stringify({
         venue_id: fixture.venueId,
         booking_id: booking.id,
+        send: true,
         items: [{ item_id: barItem, quantity: 1 }],
       }),
     });
-    expect(barOrder.status).toBe(400);
+    expect(barOrder.status).toBe(201);
     await expect(barOrder.json()).resolves.toMatchObject({
-      error: "bar_items_require_payment",
+      booking_id: booking.id,
+      status: "sent",
     });
+    const barJobs = await db
+      .selectFrom("print_jobs")
+      .select("type")
+      .where("tenant_id", "=", fixture.tenantId)
+      .execute();
+    expect(barJobs.some((job) => job.type === "bar")).toBe(true);
 
     const folio = await app.request(
       `/api/bookings?venue_id=${fixture.venueId}`,
@@ -2952,8 +2960,8 @@ describe("menu, floor and orders", () => {
       charges_minor: number;
     }>;
     const current = rows.find((row) => row.id === booking.id)!;
-    expect(current.charges_minor).toBe(25000);
-    expect(current.balance_minor).toBe(925000);
+    expect(current.charges_minor).toBe(40000);
+    expect(current.balance_minor).toBe(940000);
 
     const payment = await app.request(
       `/api/bookings/${booking.id}/payments`,
@@ -2980,6 +2988,394 @@ describe("menu, floor and orders", () => {
       status: "checked_out",
       room_status: "cleaning",
     });
+  });
+
+  it("keeps availability, delivery, notifications and room transitions consistent", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Alpha");
+    const menu = await addMenu(db, fixture);
+    const app = appFor(db);
+    const owner = await login(app, fixture);
+    const now = new Date().toISOString();
+    const typeId = newId();
+    const roomId = newId();
+    const dirtyRoomId = newId();
+
+    await db
+      .insertInto("room_types")
+      .values({
+        id: typeId,
+        tenant_id: fixture.tenantId,
+        venue_id: fixture.venueId,
+        name: "Standard",
+        description: null,
+        base_rate_minor: 500000,
+        capacity: 2,
+        beds: "1 queen",
+        has_kitchen: 0,
+        has_bathroom: 1,
+        has_wifi: 1,
+        has_tv: 0,
+        created_at: now,
+      })
+      .execute();
+    await db
+      .insertInto("rooms")
+      .values([
+        {
+          id: roomId,
+          tenant_id: fixture.tenantId,
+          venue_id: fixture.venueId,
+          room_type_id: typeId,
+          number: "101",
+          floor: "Ground",
+          status: "available",
+          notes: null,
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          id: dirtyRoomId,
+          tenant_id: fixture.tenantId,
+          venue_id: fixture.venueId,
+          room_type_id: typeId,
+          number: "102",
+          floor: "Ground",
+          status: "cleaning",
+          notes: null,
+          created_at: now,
+          updated_at: now,
+        },
+      ])
+      .execute();
+
+    const availability = await app.request(
+      `/api/rooms/availability?venue_id=${fixture.venueId}&check_in_date=2026-03-01&check_out_date=2026-03-03`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(availability.status).toBe(200);
+    const availableRooms = (await availability.json()) as Array<{
+      id: string;
+    }>;
+    expect(availableRooms.map((room) => room.id)).toEqual([roomId]);
+
+    const bookingResponse = await app.request("/api/bookings", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        room_id: roomId,
+        guest_name: "Ada Guest",
+        adults: 2,
+        children: 1,
+        source: "phone",
+        check_in_date: "2026-03-01",
+        check_out_date: "2026-03-03",
+        rate_minor: 500000,
+      }),
+    });
+    expect(bookingResponse.status).toBe(201);
+    const booking = (await bookingResponse.json()) as {
+      id: string;
+      adults: number;
+      children: number;
+      source: string;
+      balance_minor: number;
+    };
+    expect(booking).toMatchObject({
+      adults: 2,
+      children: 1,
+      source: "phone",
+    });
+
+    const afterBooking = await app.request(
+      `/api/rooms/availability?venue_id=${fixture.venueId}&check_in_date=2026-03-01&check_out_date=2026-03-03`,
+      { headers: { cookie: owner.cookie } },
+    );
+    await expect(afterBooking.json()).resolves.toHaveLength(0);
+
+    const dirtyBooking = await app.request("/api/bookings", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        room_id: dirtyRoomId,
+        guest_name: "Wrong Room",
+        check_in_date: "2026-03-05",
+        check_out_date: "2026-03-06",
+        rate_minor: 500000,
+      }),
+    });
+    expect(dirtyBooking.status).toBe(409);
+    await expect(dirtyBooking.json()).resolves.toMatchObject({
+      error: "room_unavailable",
+    });
+
+    const checkedIn = await app.request(
+      `/api/bookings/${booking.id}/check-in`,
+      { method: "POST", headers: { cookie: owner.cookie } },
+    );
+    expect(checkedIn.status).toBe(200);
+
+    const occupiedMove = await app.request(`/api/rooms/${dirtyRoomId}`, {
+      method: "PATCH",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ status: "occupied" }),
+    });
+    expect(occupiedMove.status).toBe(409);
+
+    const roomOrder = await app.request("/api/orders", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        booking_id: booking.id,
+        send: true,
+        items: [{ item_id: menu.starterItemId, quantity: 1 }],
+      }),
+    });
+    expect(roomOrder.status).toBe(201);
+    const order = (await roomOrder.json()) as {
+      id: string;
+      delivery_status: string;
+    };
+    expect(order.delivery_status).toBe("pending");
+
+    const roomOrders = await app.request(
+      `/api/room-orders?venue_id=${fixture.venueId}`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(roomOrders.status).toBe(200);
+    await expect(roomOrders.json()).resolves.toMatchObject([
+      { id: order.id, room_number: "101", guest_name: "Ada Guest" },
+    ]);
+
+    const preparing = await app.request(`/api/orders/${order.id}/status`, {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ status: "preparing" }),
+    });
+    await expect(preparing.json()).resolves.toMatchObject({
+      delivery_status: "preparing",
+    });
+    const ready = await app.request(`/api/orders/${order.id}/status`, {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ status: "ready" }),
+    });
+    await expect(ready.json()).resolves.toMatchObject({
+      delivery_status: "ready",
+    });
+
+    const deliveryKey = "delivery-key-0001";
+    const outForDelivery = await app.request(
+      `/api/orders/${order.id}/delivery`,
+      {
+        method: "POST",
+        headers: {
+          cookie: owner.cookie,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          status: "out_for_delivery",
+          idempotency_key: deliveryKey,
+        }),
+      },
+    );
+    expect(outForDelivery.status).toBe(200);
+    await expect(outForDelivery.json()).resolves.toMatchObject({
+      delivery_status: "out_for_delivery",
+    });
+    const deliveryReplay = await app.request(
+      `/api/orders/${order.id}/delivery`,
+      {
+        method: "POST",
+        headers: {
+          cookie: owner.cookie,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          status: "out_for_delivery",
+          idempotency_key: deliveryKey,
+        }),
+      },
+    );
+    expect(deliveryReplay.status).toBe(200);
+    const delivered = await app.request(`/api/orders/${order.id}/delivery`, {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ status: "delivered" }),
+    });
+    await expect(delivered.json()).resolves.toMatchObject({
+      delivery_status: "delivered",
+    });
+
+    const folio = await app.request(
+      `/api/bookings?venue_id=${fixture.venueId}`,
+      { headers: { cookie: owner.cookie } },
+    );
+    const rows = (await folio.json()) as Array<{
+      id: string;
+      balance_minor: number;
+    }>;
+    const balance = rows.find((row) => row.id === booking.id)!.balance_minor;
+    const overpay = await app.request(
+      `/api/bookings/${booking.id}/payments`,
+      {
+        method: "POST",
+        headers: {
+          cookie: owner.cookie,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          method: "cash",
+          amount_minor: balance + 1,
+        }),
+      },
+    );
+    expect(overpay.status).toBe(400);
+
+    const paymentKey = "booking-payment-key-0001";
+    const paymentBody = {
+      method: "cash",
+      amount_minor: balance,
+      idempotency_key: paymentKey,
+    };
+    const payment = await app.request(
+      `/api/bookings/${booking.id}/payments`,
+      {
+        method: "POST",
+        headers: {
+          cookie: owner.cookie,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(paymentBody),
+      },
+    );
+    expect(payment.status).toBe(201);
+    const paymentReplay = await app.request(
+      `/api/bookings/${booking.id}/payments`,
+      {
+        method: "POST",
+        headers: {
+          cookie: owner.cookie,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(paymentBody),
+      },
+    );
+    expect(paymentReplay.status).toBe(200);
+    const paymentRows = await db
+      .selectFrom("booking_payments")
+      .select("id")
+      .where("tenant_id", "=", fixture.tenantId)
+      .where("idempotency_key", "=", paymentKey)
+      .execute();
+    expect(paymentRows).toHaveLength(1);
+
+    const checkedOut = await app.request(
+      `/api/bookings/${booking.id}/check-out`,
+      { method: "POST", headers: { cookie: owner.cookie } },
+    );
+    expect(checkedOut.status).toBe(200);
+    await expect(checkedOut.json()).resolves.toMatchObject({
+      status: "checked_out",
+      room_status: "cleaning",
+    });
+
+    const notifications = await app.request(
+      `/api/notifications?venue_id=${fixture.venueId}`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(notifications.status).toBe(200);
+    const notificationBody = (await notifications.json()) as {
+      notifications: Array<{ type: string }>;
+      unread_count: number;
+    };
+    const types = new Set(
+      notificationBody.notifications.map((notification) => notification.type),
+    );
+    expect(types.has("guest_checked_in")).toBe(true);
+    expect(types.has("guest_checked_out")).toBe(true);
+    expect(types.has("room_order_ready")).toBe(true);
+    expect(types.has("room_order_delivered")).toBe(true);
+    expect(notificationBody.unread_count).toBeGreaterThan(0);
+
+    const housekeepingId = newId();
+    await db
+      .insertInto("users")
+      .values({
+        id: housekeepingId,
+        tenant_id: fixture.tenantId,
+        name: "Housekeeping",
+        pin_hash: hashPin("1234"),
+        is_active: 1,
+        must_change_pin: 0,
+        created_at: now,
+      })
+      .execute();
+    await db
+      .insertInto("memberships")
+      .values({
+        id: newId(),
+        tenant_id: fixture.tenantId,
+        user_id: housekeepingId,
+        role: "housekeeping",
+        created_at: now,
+      })
+      .execute();
+    const housekeeping = await login(app, {
+      tenantId: fixture.tenantId,
+      userId: housekeepingId,
+      venueId: fixture.venueId,
+      role: "housekeeping",
+    });
+    const cleaned = await app.request(`/api/rooms/${roomId}`, {
+      method: "PATCH",
+      headers: {
+        cookie: housekeeping.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ status: "available" }),
+    });
+    expect(cleaned.status).toBe(200);
+    const housekeepingBooking = await app.request("/api/bookings", {
+      method: "POST",
+      headers: {
+        cookie: housekeeping.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        room_id: roomId,
+        guest_name: "Not Allowed",
+        check_in_date: "2026-04-01",
+        check_out_date: "2026-04-02",
+        rate_minor: 500000,
+      }),
+    });
+    expect(housekeepingBooking.status).toBe(403);
   });
 
   it("issues channel tokens and serves idempotent external bookings", async () => {
@@ -3315,6 +3711,86 @@ describe("edge updates", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("manages table reservations and exposes the audit trail", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Reservations");
+    const menu = await addMenu(db, fixture);
+    const app = appFor(db);
+    const { cookie } = await login(app, fixture);
+
+    const created = await app.request("/api/reservations", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        table_id: menu.tableId,
+        guest_name: "Reserved Guest",
+        party_size: 4,
+        reservation_date: "2026-06-01",
+        reservation_time: "19:00",
+        status: "confirmed",
+      }),
+    });
+    expect(created.status).toBe(201);
+    const reservation = (await created.json()) as {
+      id: string;
+      table_name: string;
+      status: string;
+    };
+    expect(reservation).toMatchObject({
+      table_name: "T1",
+      status: "confirmed",
+    });
+
+    const table = await db
+      .selectFrom("dining_tables")
+      .select("status")
+      .where("id", "=", menu.tableId)
+      .executeTakeFirst();
+    expect(table?.status).toBe("reserved");
+
+    const conflict = await app.request("/api/reservations", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        table_id: menu.tableId,
+        guest_name: "Second Guest",
+        party_size: 2,
+        reservation_date: "2026-06-01",
+        reservation_time: "19:45",
+      }),
+    });
+    expect(conflict.status).toBe(409);
+    await expect(conflict.json()).resolves.toMatchObject({
+      error: "reservation_conflict",
+    });
+
+    const seated = await app.request(`/api/reservations/${reservation.id}`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ status: "seated" }),
+    });
+    expect(seated.status).toBe(200);
+    await expect(seated.json()).resolves.toMatchObject({ status: "seated" });
+
+    const audit = await app.request(
+      `/api/audit?venue_id=${fixture.venueId}&limit=50`,
+      { headers: { cookie } },
+    );
+    expect(audit.status).toBe(200);
+    const events = (await audit.json()) as Array<{
+      path: string;
+      success: boolean;
+    }>;
+    expect(
+      events.some(
+        (event) =>
+          event.path === "/api/reservations" && event.success === true,
+      ),
+    ).toBe(true);
   });
 
   it("handles update windows that cross midnight", () => {
