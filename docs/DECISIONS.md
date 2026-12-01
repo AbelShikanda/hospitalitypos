@@ -1224,17 +1224,50 @@ settings and stock changes invisible.
 - Reservations are managed only by owner/manager/cashier through the API and UI;
   they never create room bookings or occupy a table until an order is opened.
 - `audit_events` is append-only. A global middleware records authenticated
-  mutating requests after the handler runs, with actor, tenant, venue (when
-  supplied), method/path, entity, HTTP status, success flag and redacted request
-  details. PINs, passwords, tokens, secrets and credentials are redacted.
+  mutating requests after the handler runs, with actor, tenant, venue, method,
+  path, entity, HTTP status, success flag and redacted request details. For
+  tracked entities it snapshots the row before and after the mutation, derives
+  the venue from the row when the request omits it, and stores only changed
+  fields. Creates use the response ID as the entity ID.
+- PINs, passwords, tokens, secrets and credentials are redacted from bodies and
+  snapshots. Audit writes never block the primary request.
 - Owners can read the audit trail from Activity with date, result, entity and
   search filters; managers and other roles cannot; no update/delete API is
   exposed.
 
 **Consequences:** Table reservations can be planned without affecting room
-availability. Audit failures never block the primary request. Generic audit
-records the submitted values and HTTP outcome, not a full field-by-field diff;
-money/order entities still keep their richer order/payment event trails.
+availability. Audit failures never block the primary request. Tracked entities
+have field-level before/after values, while untracked request types still keep
+the redacted request snapshot and HTTP outcome. Money/order entities also keep
+their richer order/payment event trails.
+
+## ADR-045 — Shared control styles and revalidated shell assets
+
+**Status:** Accepted
+
+**Context:** Some inputs and selects looked left-aligned and unstyled after an
+update on tablets. Many controls depended on page-specific class rules, so any
+control rendered outside those classes fell back to browser defaults. An
+installed PWA can also keep an older HTML/service-worker/CSS graph if unhashed
+shell files are cached too aggressively during a partial update.
+
+**Decision:**
+
+- Add low-specificity global `:where(input, select, textarea)` and button rules:
+  shared borders/radius/background, left-aligned input text, centered button
+  text, 44px minimum targets and 16px inputs on coarse pointers/tablets.
+  Existing class rules still override the shared base.
+- Keep the PWA update prompt (`registerType: "prompt"`); do not auto-skip the
+  waiting service worker while a bill is open.
+- Serve hashed `/assets/*` with immutable long-lived caching, but serve `/`,
+  `index.html`, `sw.js`, `version.json`, the manifest and other unhashed shell
+  files with `no-cache, no-store, must-revalidate` so an update cannot leave a
+  mixed old/new asset graph.
+
+**Consequences:** New controls are usable without bespoke CSS, and installed
+clients revalidate the app shell on launch. Every asset request still carries a
+small revalidation cost for unhashed icons/splash images, which is acceptable
+for a LAN edge node.
 
 ## Open decisions (not yet resolved)
 

@@ -166,11 +166,11 @@ and checked out; housekeeping can update room status without cash access.
 - [x] Table-move selector refreshes floor availability from the API before
       moving, and the server also rejects a target with an active order.
 - [x] Table reservations are separate from room bookings: date/time, party,
-      table/area, staff-visible status transitions, conflict checks and reserved
-      floor status.
+      table/area, create/edit, staff-visible status transitions, conflict checks
+      and reserved floor status.
 - [x] Append-only audit trail captures authenticated mutations with method,
-      path, actor, entity, status and redacted request details; Activity is
-      owner-only.
+      path, actor, entity, status, redacted request details and before/after
+      changed fields for tracked records; Activity is owner-only.
 - [x] Shift history supports date, staff, status and search filters, sorting and
       incremental loading.
 
@@ -259,9 +259,11 @@ Z-report that balances.
       clock-in and clock-out notes.
 - [x] Playwright E2E smoke: role navigation, Staff CRUD, Settings areas/tables,
       shift notes and the stock navigation toggle.
-- [x] Tablet/desktop control pass: 44px targets, 16px tablet inputs, shared
-      input/select/textarea styling, nav wrapping below 980px and bill-grid
+- [x] Tablet/desktop control pass: shared low-specificity input/button styling,
+      44px targets, 16px tablet inputs, nav wrapping below 980px and bill-grid
       collapse below 1180px to prevent horizontal overflow.
+- [x] App shell caching: hashed assets are immutable; HTML, service worker,
+      manifest and version files revalidate so updates cannot mix old/new CSS.
 
 ---
 
