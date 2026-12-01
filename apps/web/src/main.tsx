@@ -2420,6 +2420,7 @@ function ReservationsView({ venueId }: { venueId: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [expandedId, setExpandedId] = useState("");
+  const [editingId, setEditingId] = useState("");
 
   const loadReservations = useCallback(async () => {
     setError("");
@@ -2453,32 +2454,70 @@ function ReservationsView({ venueId }: { venueId: string }) {
       .catch(() => undefined);
   }, [venueId]);
 
+  function resetForm() {
+    setEditingId("");
+    setGuestName("");
+    setGuestPhone("");
+    setGuestEmail("");
+    setPartySize("2");
+    setTableId("");
+    setNotes("");
+    setCreateStatus("reserved");
+  }
+
+  function beginEdit(reservation: Reservation) {
+    setEditingId(reservation.id);
+    setGuestName(reservation.guest_name);
+    setGuestPhone(reservation.guest_phone ?? "");
+    setGuestEmail(reservation.guest_email ?? "");
+    setPartySize(String(reservation.party_size));
+    setReservationDate(reservation.reservation_date);
+    setReservationTime(reservation.reservation_time);
+    setTableId(reservation.table_id ?? "");
+    setNotes(reservation.notes ?? "");
+    setExpandedId(reservation.id);
+    setNotice("");
+    setError("");
+  }
+
   async function createReservation() {
     if (!guestName.trim() || !reservationDate || !reservationTime) return;
     setBusy(true);
     setError("");
+    const base = {
+      guest_name: guestName.trim(),
+      party_size: Math.max(1, Number(partySize) || 1),
+      reservation_date: reservationDate,
+      reservation_time: reservationTime,
+    };
     try {
-      await request("/api/reservations", {
-        method: "POST",
-        body: JSON.stringify({
-          venue_id: venueId,
-          ...(tableId ? { table_id: tableId } : {}),
-          guest_name: guestName.trim(),
-          ...(guestPhone.trim() ? { guest_phone: guestPhone.trim() } : {}),
-          ...(guestEmail.trim() ? { guest_email: guestEmail.trim() } : {}),
-          party_size: Math.max(1, Number(partySize) || 1),
-          reservation_date: reservationDate,
-          reservation_time: reservationTime,
-          status: createStatus,
-          ...(notes.trim() ? { notes: notes.trim() } : {}),
-        }),
-      });
-      setGuestName("");
-      setGuestPhone("");
-      setGuestEmail("");
-      setPartySize("2");
-      setNotes("");
-      setNotice("Reservation saved.");
+      if (editingId) {
+        await request(`/api/reservations/${editingId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            ...base,
+            table_id: tableId || null,
+            guest_phone: guestPhone.trim() || null,
+            guest_email: guestEmail.trim() || null,
+            notes: notes.trim() || null,
+          }),
+        });
+      } else {
+        await request("/api/reservations", {
+          method: "POST",
+          body: JSON.stringify({
+            venue_id: venueId,
+            ...base,
+            ...(tableId ? { table_id: tableId } : {}),
+            ...(guestPhone.trim() ? { guest_phone: guestPhone.trim() } : {}),
+            ...(guestEmail.trim() ? { guest_email: guestEmail.trim() } : {}),
+            status: createStatus,
+            ...(notes.trim() ? { notes: notes.trim() } : {}),
+          }),
+        });
+      }
+      setNotice(editingId ? "Reservation updated." : "Reservation saved.");
+      resetForm();
       await loadReservations();
     } catch (cause) {
       setError(
@@ -2544,8 +2583,12 @@ function ReservationsView({ venueId }: { venueId: string }) {
       <div className="bill-grid">
         <section className="card bill-card">
           <header className="area-head">
-            <h2>New reservation</h2>
-            <span>walk-in, phone or website</span>
+            <h2>{editingId ? "Edit reservation" : "New reservation"}</h2>
+            <span>
+              {editingId
+                ? `Editing ${guestName || "reservation"}`
+                : "walk-in, phone or website"}
+            </span>
           </header>
           <div className="reservation-form">
             <label>
@@ -2622,6 +2665,7 @@ function ReservationsView({ venueId }: { venueId: string }) {
               <span>Status</span>
               <select
                 value={createStatus}
+                disabled={Boolean(editingId)}
                 onChange={(event) => setCreateStatus(event.target.value)}
               >
                 <option value="reserved">Reserved</option>
@@ -2645,8 +2689,22 @@ function ReservationsView({ venueId }: { venueId: string }) {
               disabled={busy || !guestName.trim()}
               onClick={() => void createReservation()}
             >
-              {busy ? "Saving..." : "Create reservation"}
+              {busy
+                ? "Saving..."
+                : editingId
+                  ? "Save changes"
+                  : "Create reservation"}
             </button>
+            {editingId ? (
+              <button
+                className="theme-button"
+                type="button"
+                disabled={busy}
+                onClick={resetForm}
+              >
+                Cancel edit
+              </button>
+            ) : null}
           </div>
         </section>
 
@@ -2748,6 +2806,13 @@ function ReservationsView({ venueId }: { venueId: string }) {
                     ) : null}
                     {["reserved", "confirmed", "arrived"].includes(reservation.status) ? (
                       <>
+                        <button
+                          className="theme-button"
+                          type="button"
+                          onClick={() => beginEdit(reservation)}
+                        >
+                          Edit
+                        </button>
                         <button
                           className="theme-button"
                           type="button"
