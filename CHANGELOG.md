@@ -1,3 +1,10 @@
+## [1.0.1](https://github.com/AbelShikanda/hospitalitypos/compare/v1.0.0...v1.0.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **ci:** attach release assets to GitHub releases ([a5b8964](https://github.com/AbelShikanda/hospitalitypos/commit/a5b89649cef2092bbc99b3b2d420876371f3e83e))
+
 # 1.0.0 (2026-12-02)
 
 

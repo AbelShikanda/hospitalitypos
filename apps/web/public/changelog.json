@@ -1,13 +1,6 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "notes": [
-    "**db:** make index migrations portable (28897c1)",
-    "**db:** remove MySQL-incompatible text default (dfb3315)",
-    "**docker:** use a glibc image and reuse the mounted workspace (6cbec2b)",
-    "**edge:** serve the web PWA at the edge root with SPA fallback (c9a0985)",
-    "**launcher:** resolve pnpm from a minimal desktop PATH and build the PWA (a6facd8)",
-    "**security:** restrict role routes and owner clock actions (f92b493)",
-    "**web:** report schema 24 in version metadata (e9baef4)",
-    "**auth:** add PIN hashing, revocable session tokens and roles (47fe936)"
+    "**ci:** attach release assets to GitHub releases (a5b8964)"
   ]
 }
