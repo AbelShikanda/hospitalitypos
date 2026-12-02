@@ -1314,6 +1314,39 @@ owner/manager outstanding summary stays a thin aggregate over booking totals.
 
 ---
 
+## ADR-047 — Releases are semantic and automatic on `main`
+
+**Status:** Accepted
+
+**Context:** Manual version bumps and tag pushes made releases easy to forget,
+easy to mismatch with the changelog, and impossible to trigger consistently from
+a CI-only workflow. The project already uses Conventional Commit-style messages,
+so release intent can be derived from the commits themselves.
+
+**Decision:**
+
+- Use semantic-release on every successful push to `main`, after lint, typecheck,
+  unit tests, build, Playwright and the PostgreSQL/MySQL migration matrix.
+- Conventional Commits decide the release: `feat` is minor, `fix`/`perf` is
+  patch, breaking changes are major, and docs/tests/chores/CI-only commits do
+  not release.
+- A release updates the root and web package versions, `CHANGELOG.md` and the
+  PWA `changelog.json`, commits them with `[skip ci]`, creates the `v<version>`
+  tag, builds the web/edge/desktop artifacts, and publishes them on the GitHub
+  Release in one workflow.
+- Pages deploys after the CI workflow completes successfully, from the latest
+  `main`, so the hosted demo reflects the released version metadata.
+- The built-in `GITHUB_TOKEN` is used with explicit job permissions. No manual
+  release token is required for the public repository.
+
+**Consequences:** Shipping is a normal merge/push to `main`; no manual tagging
+or version editing is needed. Meaningful changes produce a release, while
+documentation-only changes stay quiet. If `main` is protected, the release
+workflow must be allowed to push the version commit. A release build failure
+blocks the release before any tag is published.
+
+---
+
 ## Open decisions (not yet resolved)
 
 - PDQ vendor/bank (e.g. local acquirer, Pesapal, DPO) and protocol (LAN/SDK/

@@ -84,8 +84,8 @@ start; Settings → Danger Zone can restart/shut down the edge.
 - [x] "Server stopped" screen + restart instructions; hide lifecycle in hosted.
 - [x] CI: publish the hosted build to Pages on `main` with the repository
       subpath and `VITE_APP_MODE=hosted`.
-- [x] CI: build the edge image and create a GitHub Release on `v*` tags with
-      hosted zip, edge image tar, checksums and changelog.
+- [x] CI: semantic-release on `main` creates versioned tags and GitHub Releases
+      with hosted zip, edge image tar, desktop bundle, checksums and changelog.
 - [x] Edge container image (`docker/edge/Dockerfile`) starts without Corepack or
       network access; Compose builds it and keeps data in `edge-data`.
 - [x] CI runs the Playwright role/settings/shift smoke suite.

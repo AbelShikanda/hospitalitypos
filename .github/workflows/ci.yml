@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
@@ -76,29 +77,32 @@ jobs:
         run: pnpm --filter @hpos/db migrate
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [checks, e2e, dialect-matrix]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
     permissions:
       contents: write
+      issues: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build release artifacts
+      - name: Configure release author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Semantic release
         env:
-          POS_RELEASE_TAG: ${{ github.ref_name }}
-          POS_SKIP_INSTALL: '1'
-        run: pnpm release:build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-${{ github.ref_name }}
-          path: release/${{ github.ref_name }}
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "release/$GITHUB_REF_NAME"/* --generate-notes --title "$GITHUB_REF_NAME"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HUSKY: 0
+        run: pnpm exec semantic-release
