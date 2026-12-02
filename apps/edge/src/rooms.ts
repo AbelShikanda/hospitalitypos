@@ -1,5 +1,7 @@
 import {
   bookingPaymentSchema,
+  cancelBookingSchema,
+  checkInBookingSchema,
   createBookingSchema,
   createRoomSchema,
   createRoomTypeSchema,
@@ -13,6 +15,7 @@ import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
 import { notifyRoles } from "./notifications.js";
+import { getVenueSettings } from "./settings.js";
 
 const BOOKING_ROLES = ["owner", "manager", "cashier"] as const;
 const ROOM_VIEW_ROLES = [
@@ -48,9 +51,11 @@ async function bookingTotals(
       .leftJoin("users", "users.id", "booking_payments.created_by")
       .select([
         "booking_payments.id",
+        "booking_payments.kind",
         "booking_payments.method",
         "booking_payments.amount_minor",
         "booking_payments.reference",
+        "booking_payments.proof",
         "booking_payments.notes",
         "booking_payments.created_at",
         "users.name as created_by_name",
@@ -68,10 +73,11 @@ async function bookingTotals(
     0,
   );
   const paymentsMinor = payments.reduce(
-    (sum, payment) => sum + payment.amount_minor,
+    (sum, payment) =>
+      payment.kind === "penalty" ? sum : sum + payment.amount_minor,
     0,
   );
-  const paidMinor = booking.deposit_minor + paymentsMinor;
+  const paidMinor = paymentsMinor;
   const totalMinor = roomTotalMinor + chargesMinor;
 
   return {
@@ -617,6 +623,53 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
     },
   );
 
+  app.get(
+    "/api/bookings/outstanding-summary",
+    requireAuth(db),
+    requireRole("owner", "manager"),
+    async (context) => {
+      const auth = context.get("auth");
+      const venue = await resolveVenue(
+        db,
+        auth.tenantId,
+        context.req.query("venue_id"),
+      );
+      if (!venue) return context.json({ error: "venue_not_found" }, 404);
+      const rows = await db
+        .selectFrom("bookings")
+        .innerJoin("rooms", "rooms.id", "bookings.room_id")
+        .selectAll("bookings")
+        .select(["rooms.number as room_number"])
+        .where("bookings.tenant_id", "=", auth.tenantId)
+        .where("bookings.venue_id", "=", venue.id)
+        .where("bookings.status", "in", ACTIVE_BOOKING_STATUSES)
+        .orderBy("bookings.check_in_date")
+        .execute();
+      const outstanding = [];
+      for (const row of rows) {
+        const totals = await bookingTotals(db, auth.tenantId, row);
+        if (totals.balance_minor <= 0) continue;
+        outstanding.push({
+          booking_id: row.id,
+          guest_name: row.guest_name,
+          room_number: row.room_number,
+          status: row.status,
+          balance_minor: totals.balance_minor,
+          paid_minor: totals.paid_minor,
+          total_minor: totals.total_minor,
+        });
+      }
+      return context.json({
+        count: outstanding.length,
+        total_minor: outstanding.reduce(
+          (sum, row) => sum + row.balance_minor,
+          0,
+        ),
+        bookings: outstanding,
+      });
+    },
+  );
+
   app.post(
     "/api/bookings",
     requireAuth(db),
@@ -659,6 +712,16 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
       ) {
         return context.json({ error: "room_booked" }, 409);
       }
+      const settings = await getVenueSettings(db, auth.tenantId, venue.id);
+      if (parsed.data.deposit_minor < settings.booking_min_deposit_minor) {
+        return context.json(
+          {
+            error: "deposit_required",
+            minimum_deposit_minor: settings.booking_min_deposit_minor,
+          },
+          409,
+        );
+      }
       const now = new Date().toISOString();
       const row = {
         id: newId(),
@@ -675,6 +738,15 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
         status: "booked",
         rate_minor: parsed.data.rate_minor,
         deposit_minor: parsed.data.deposit_minor,
+        deposit_method:
+          parsed.data.deposit_minor > 0
+            ? (parsed.data.deposit_method ?? "cash")
+            : null,
+        deposit_reference: parsed.data.deposit_reference?.trim() || null,
+        cancellation_penalty_minor: 0,
+        cancellation_reason: null,
+        check_in_exception: null,
+        check_out_exception: null,
         notes: parsed.data.notes ?? null,
         source: parsed.data.source,
         created_by: auth.userId,
@@ -683,7 +755,29 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
         created_at: now,
         updated_at: now,
       };
-      await db.insertInto("bookings").values(row).execute();
+      await db.transaction().execute(async (trx) => {
+        await trx.insertInto("bookings").values(row).execute();
+        if (row.deposit_minor > 0) {
+          await trx
+            .insertInto("booking_payments")
+            .values({
+              id: newId(),
+              tenant_id: auth.tenantId,
+              venue_id: venue.id,
+              booking_id: row.id,
+              kind: "deposit",
+              method: row.deposit_method ?? "cash",
+              amount_minor: row.deposit_minor,
+              reference: row.deposit_reference,
+              proof: row.deposit_reference,
+              notes: "Booking deposit",
+              idempotency_key: null,
+              created_by: auth.userId,
+              created_at: now,
+            })
+            .execute();
+        }
+      });
       return context.json(await loadBooking(db, auth.tenantId, row.id), 201);
     },
   );
@@ -726,47 +820,105 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
       ) {
         return context.json({ error: "room_booked" }, 409);
       }
-      await db
-        .updateTable("bookings")
-        .set({
-          ...(parsed.data.guest_name !== undefined
-            ? { guest_name: parsed.data.guest_name }
-            : {}),
-          ...(parsed.data.guest_phone !== undefined
-            ? { guest_phone: parsed.data.guest_phone }
-            : {}),
-          ...(parsed.data.guest_email !== undefined
-            ? { guest_email: parsed.data.guest_email }
-            : {}),
-          ...(parsed.data.adults !== undefined
-            ? { adults: parsed.data.adults }
-            : {}),
-          ...(parsed.data.children !== undefined
-            ? { children: parsed.data.children }
-            : {}),
-          ...(parsed.data.source !== undefined
-            ? { source: parsed.data.source }
-            : {}),
-          ...(parsed.data.check_in_date !== undefined
-            ? { check_in_date: parsed.data.check_in_date }
-            : {}),
-          ...(parsed.data.check_out_date !== undefined
-            ? { check_out_date: parsed.data.check_out_date }
-            : {}),
-          ...(parsed.data.rate_minor !== undefined
-            ? { rate_minor: parsed.data.rate_minor }
-            : {}),
-          ...(parsed.data.deposit_minor !== undefined
-            ? { deposit_minor: parsed.data.deposit_minor }
-            : {}),
-          ...(parsed.data.notes !== undefined
-            ? { notes: parsed.data.notes }
-            : {}),
-          updated_at: new Date().toISOString(),
-        })
-        .where("id", "=", booking.id)
-        .where("tenant_id", "=", auth.tenantId)
-        .execute();
+      const venueSettings = await getVenueSettings(
+        db,
+        auth.tenantId,
+        booking.venue_id,
+      );
+      if (
+        parsed.data.deposit_minor !== undefined &&
+        parsed.data.deposit_minor < venueSettings.booking_min_deposit_minor
+      ) {
+        return context.json(
+          {
+            error: "deposit_required",
+            minimum_deposit_minor: venueSettings.booking_min_deposit_minor,
+          },
+          409,
+        );
+      }
+      const depositDelta =
+        parsed.data.deposit_minor === undefined
+          ? 0
+          : parsed.data.deposit_minor - booking.deposit_minor;
+      const now = new Date().toISOString();
+      await db.transaction().execute(async (trx) => {
+        await trx
+          .updateTable("bookings")
+          .set({
+            ...(parsed.data.guest_name !== undefined
+              ? { guest_name: parsed.data.guest_name }
+              : {}),
+            ...(parsed.data.guest_phone !== undefined
+              ? { guest_phone: parsed.data.guest_phone }
+              : {}),
+            ...(parsed.data.guest_email !== undefined
+              ? { guest_email: parsed.data.guest_email }
+              : {}),
+            ...(parsed.data.adults !== undefined
+              ? { adults: parsed.data.adults }
+              : {}),
+            ...(parsed.data.children !== undefined
+              ? { children: parsed.data.children }
+              : {}),
+            ...(parsed.data.source !== undefined
+              ? { source: parsed.data.source }
+              : {}),
+            ...(parsed.data.check_in_date !== undefined
+              ? { check_in_date: parsed.data.check_in_date }
+              : {}),
+            ...(parsed.data.check_out_date !== undefined
+              ? { check_out_date: parsed.data.check_out_date }
+              : {}),
+            ...(parsed.data.rate_minor !== undefined
+              ? { rate_minor: parsed.data.rate_minor }
+              : {}),
+            ...(parsed.data.deposit_minor !== undefined
+              ? {
+                  deposit_minor: parsed.data.deposit_minor,
+                  deposit_method:
+                    parsed.data.deposit_method ??
+                    booking.deposit_method ??
+                    "cash",
+                  deposit_reference:
+                    parsed.data.deposit_reference === undefined
+                      ? booking.deposit_reference
+                      : parsed.data.deposit_reference?.trim() || null,
+                }
+              : {}),
+            ...(parsed.data.notes !== undefined
+              ? { notes: parsed.data.notes }
+              : {}),
+            updated_at: now,
+          })
+          .where("id", "=", booking.id)
+          .where("tenant_id", "=", auth.tenantId)
+          .execute();
+        if (depositDelta !== 0) {
+          await trx
+            .insertInto("booking_payments")
+            .values({
+              id: newId(),
+              tenant_id: auth.tenantId,
+              venue_id: booking.venue_id,
+              booking_id: booking.id,
+              kind: depositDelta > 0 ? "deposit" : "deposit_adjustment",
+              method:
+                parsed.data.deposit_method ?? booking.deposit_method ?? "cash",
+              amount_minor: Math.abs(depositDelta),
+              reference:
+                parsed.data.deposit_reference === undefined
+                  ? booking.deposit_reference
+                  : parsed.data.deposit_reference?.trim() || null,
+              proof: null,
+              notes: "Booking deposit adjusted",
+              idempotency_key: null,
+              created_by: auth.userId,
+              created_at: now,
+            })
+            .execute();
+        }
+      });
       return context.json(await loadBooking(db, auth.tenantId, booking.id));
     },
   );
@@ -776,6 +928,11 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
     requireAuth(db),
     requireRole(...BOOKING_ROLES),
     async (context) => {
+      const body = await context.req.json().catch(() => null);
+      const parsed = checkInBookingSchema.safeParse(body ?? {});
+      if (!parsed.success) {
+        return context.json({ error: "invalid_input" }, 400);
+      }
       const auth = context.get("auth");
       const booking = await db
         .selectFrom("bookings")
@@ -800,6 +957,33 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
       if (room.status === "occupied") {
         return context.json({ error: "room_occupied" }, 409);
       }
+      const settings = await getVenueSettings(
+        db,
+        auth.tenantId,
+        booking.venue_id,
+      );
+      const totals = await bookingTotals(db, auth.tenantId, booking);
+      const requiredMinimum = Math.ceil(
+        (totals.room_total_minor * settings.check_in_minimum_percent) / 100,
+      );
+      let exceptionNotes: string | null = null;
+      if (totals.paid_minor < requiredMinimum) {
+        if (
+          !parsed.data.exception_notes ||
+          !["owner", "manager"].includes(auth.role)
+        ) {
+          return context.json(
+            {
+              error: "check_in_payment_required",
+              required_minimum_minor: requiredMinimum,
+              paid_minor: totals.paid_minor,
+              shortfall_minor: requiredMinimum - totals.paid_minor,
+            },
+            409,
+          );
+        }
+        exceptionNotes = parsed.data.exception_notes.trim();
+      }
       const now = new Date().toISOString();
       await db.transaction().execute(async (trx) => {
         await trx
@@ -807,6 +991,7 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
           .set({
             status: "checked_in",
             checked_in_at: now,
+            check_in_exception: exceptionNotes,
             updated_at: now,
           })
           .where("id", "=", booking.id)
@@ -839,6 +1024,11 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
     requireAuth(db),
     requireRole(...BOOKING_ROLES),
     async (context) => {
+      const body = await context.req.json().catch(() => null);
+      const parsed = checkInBookingSchema.safeParse(body ?? {});
+      if (!parsed.success) {
+        return context.json({ error: "invalid_input" }, 400);
+      }
       const auth = context.get("auth");
       const booking = await db
         .selectFrom("bookings")
@@ -851,8 +1041,21 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
         return context.json({ error: "booking_not_checked_in" }, 409);
       }
       const totals = await bookingTotals(db, auth.tenantId, booking);
+      let exceptionNotes: string | null = null;
       if (totals.balance_minor > 0) {
-        return context.json({ error: "balance_outstanding" }, 409);
+        if (
+          !parsed.data.exception_notes ||
+          !["owner", "manager"].includes(auth.role)
+        ) {
+          return context.json(
+            {
+              error: "balance_outstanding",
+              balance_minor: totals.balance_minor,
+            },
+            409,
+          );
+        }
+        exceptionNotes = parsed.data.exception_notes.trim();
       }
       const room = await db
         .selectFrom("rooms")
@@ -867,6 +1070,7 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
           .set({
             status: "checked_out",
             checked_out_at: now,
+            check_out_exception: exceptionNotes,
             updated_at: now,
           })
           .where("id", "=", booking.id)
@@ -899,6 +1103,11 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
     requireAuth(db),
     requireRole(...BOOKING_ROLES),
     async (context) => {
+      const body = await context.req.json().catch(() => null);
+      const parsed = cancelBookingSchema.safeParse(body ?? {});
+      if (!parsed.success) {
+        return context.json({ error: "invalid_input" }, 400);
+      }
       const auth = context.get("auth");
       const booking = await db
         .selectFrom("bookings")
@@ -910,12 +1119,55 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
       if (booking.status !== "booked") {
         return context.json({ error: "booking_not_cancellable" }, 409);
       }
-      await db
-        .updateTable("bookings")
-        .set({ status: "cancelled", updated_at: new Date().toISOString() })
-        .where("id", "=", booking.id)
-        .where("tenant_id", "=", auth.tenantId)
-        .execute();
+      const settings = await getVenueSettings(
+        db,
+        auth.tenantId,
+        booking.venue_id,
+      );
+      const totals = await bookingTotals(db, auth.tenantId, booking);
+      const penalty = Math.min(
+        totals.paid_minor,
+        Math.round(
+          (settings.booking_min_deposit_minor *
+            settings.booking_cancellation_percent) /
+            100,
+        ),
+      );
+      const now = new Date().toISOString();
+      const reason = parsed.data.reason?.trim() || "Booking cancelled.";
+      await db.transaction().execute(async (trx) => {
+        await trx
+          .updateTable("bookings")
+          .set({
+            status: "cancelled",
+            cancellation_penalty_minor: penalty,
+            cancellation_reason: reason,
+            updated_at: now,
+          })
+          .where("id", "=", booking.id)
+          .where("tenant_id", "=", auth.tenantId)
+          .execute();
+        if (penalty > 0) {
+          await trx
+            .insertInto("booking_payments")
+            .values({
+              id: newId(),
+              tenant_id: auth.tenantId,
+              venue_id: booking.venue_id,
+              booking_id: booking.id,
+              kind: "penalty",
+              method: booking.deposit_method ?? "cash",
+              amount_minor: penalty,
+              reference: booking.deposit_reference,
+              proof: null,
+              notes: reason,
+              idempotency_key: null,
+              created_by: auth.userId,
+              created_at: now,
+            })
+            .execute();
+        }
+      });
       return context.json(await loadBooking(db, auth.tenantId, booking.id));
     },
   );
@@ -967,9 +1219,11 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
         tenant_id: auth.tenantId,
         venue_id: booking.venue_id,
         booking_id: booking.id,
+        kind: "payment",
         method: parsed.data.method,
         amount_minor: parsed.data.amount_minor,
         reference: parsed.data.reference ?? null,
+        proof: null,
         notes: parsed.data.notes ?? null,
         idempotency_key: parsed.data.idempotency_key ?? null,
         created_by: auth.userId,

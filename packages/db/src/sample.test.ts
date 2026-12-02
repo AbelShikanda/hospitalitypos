@@ -109,7 +109,14 @@ it("seeds sample data idempotently without changing the default admin", async ()
     .select(({ fn }) => fn.countAll<number>().as("count"))
     .where("tenant_id", "=", tenant.id)
     .executeTakeFirstOrThrow();
-  expect(Number(bookingPayments.count)).toBe(3);
+  expect(Number(bookingPayments.count)).toBe(7);
+  const sampleDeposits = await db
+    .selectFrom("booking_payments")
+    .select(({ fn }) => fn.countAll<number>().as("count"))
+    .where("tenant_id", "=", tenant.id)
+    .where("kind", "=", "deposit")
+    .executeTakeFirstOrThrow();
+  expect(Number(sampleDeposits.count)).toBe(4);
   const roomOrders = await db
     .selectFrom("orders")
     .select(({ fn }) => fn.countAll<number>().as("count"))

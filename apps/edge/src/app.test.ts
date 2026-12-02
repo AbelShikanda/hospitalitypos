@@ -2863,7 +2863,9 @@ describe("menu, floor and orders", () => {
         check_in_date: "2026-01-01",
         check_out_date: "2026-01-03",
         rate_minor: 500000,
-        deposit_minor: 100000,
+        deposit_minor: 500000,
+        deposit_method: "mpesa_manual",
+        deposit_reference: "DEP-001",
       }),
     });
     expect(bookingResponse.status).toBe(201);
@@ -2871,9 +2873,13 @@ describe("menu, floor and orders", () => {
       id: string;
       total_minor: number;
       balance_minor: number;
+      payments: Array<{ kind: string; amount_minor: number }>;
     };
     expect(booking.total_minor).toBe(1000000);
-    expect(booking.balance_minor).toBe(900000);
+    expect(booking.balance_minor).toBe(500000);
+    expect(booking.payments).toMatchObject([
+      { kind: "deposit", amount_minor: 500000 },
+    ]);
 
     const checkedIn = await app.request(
       `/api/bookings/${booking.id}/check-in`,
@@ -2961,7 +2967,7 @@ describe("menu, floor and orders", () => {
     }>;
     const current = rows.find((row) => row.id === booking.id)!;
     expect(current.charges_minor).toBe(40000);
-    expect(current.balance_minor).toBe(940000);
+    expect(current.balance_minor).toBe(540000);
 
     const payment = await app.request(
       `/api/bookings/${booking.id}/payments`,
@@ -2988,6 +2994,429 @@ describe("menu, floor and orders", () => {
       status: "checked_out",
       room_status: "cleaning",
     });
+  });
+
+  it("filters KDS tickets by view, status, date and order number", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "KDS Filters");
+    const menu = await addMenu(db, fixture);
+    const app = appFor(db);
+    const { cookie } = await login(app, fixture);
+
+    const created = await app.request("/api/orders", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        table_id: menu.tableId,
+        send: true,
+        items: [
+          {
+            item_id: menu.itemId,
+            quantity: 1,
+            modifier_ids: [menu.modifierId],
+          },
+        ],
+      }),
+    });
+    expect(created.status).toBe(201);
+    const order = (await created.json()) as {
+      id: string;
+      number: string;
+      created_at: string;
+    };
+
+    const preparing = await app.request(`/api/orders/${order.id}/status`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ status: "preparing" }),
+    });
+    expect(preparing.status).toBe(200);
+    const ready = await app.request(`/api/orders/${order.id}/status`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ status: "ready" }),
+    });
+    expect(ready.status).toBe(200);
+
+    const readyTickets = await app.request(
+      `/api/kds/tickets?venue_id=${fixture.venueId}&status=ready`,
+      { headers: { cookie } },
+    );
+    await expect(readyTickets.json()).resolves.toMatchObject([
+      { id: order.id, status: "ready" },
+    ]);
+
+    const served = await app.request(`/api/orders/${order.id}/status`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ status: "served" }),
+    });
+    expect(served.status).toBe(200);
+
+    const openTickets = await app.request(
+      `/api/kds/tickets?venue_id=${fixture.venueId}&view=open`,
+      { headers: { cookie } },
+    );
+    await expect(openTickets.json()).resolves.toHaveLength(0);
+
+    const closedTickets = await app.request(
+      `/api/kds/tickets?venue_id=${fixture.venueId}&view=closed`,
+      { headers: { cookie } },
+    );
+    const closed = (await closedTickets.json()) as Array<{ id: string }>;
+    expect(closed.map((ticket) => ticket.id)).toEqual([order.id]);
+
+    const day = order.created_at.slice(0, 10);
+    const filtered = await app.request(
+      `/api/kds/tickets?venue_id=${fixture.venueId}&view=all&date=${day}&number=${encodeURIComponent(order.number)}`,
+      { headers: { cookie } },
+    );
+    await expect(filtered.json()).resolves.toMatchObject([
+      { id: order.id, number: order.number },
+    ]);
+
+    const invalid = await app.request(
+      `/api/kds/tickets?venue_id=${fixture.venueId}&status=unknown`,
+      { headers: { cookie } },
+    );
+    expect(invalid.status).toBe(400);
+  });
+
+  it("enforces deposits, cancellation penalties, check-in rules and balance visibility", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Deposits");
+    const app = appFor(db);
+    const owner = await login(app, fixture);
+    const now = new Date().toISOString();
+    const typeId = newId();
+    const roomId = newId();
+    await db
+      .insertInto("room_types")
+      .values({
+        id: typeId,
+        tenant_id: fixture.tenantId,
+        venue_id: fixture.venueId,
+        name: "Standard",
+        description: null,
+        base_rate_minor: 500000,
+        capacity: 2,
+        beds: "1 queen",
+        has_kitchen: 0,
+        has_bathroom: 1,
+        has_wifi: 1,
+        has_tv: 0,
+        created_at: now,
+      })
+      .execute();
+    await db
+      .insertInto("rooms")
+      .values({
+        id: roomId,
+        tenant_id: fixture.tenantId,
+        venue_id: fixture.venueId,
+        room_type_id: typeId,
+        number: "201",
+        floor: null,
+        status: "available",
+        notes: null,
+        created_at: now,
+        updated_at: now,
+      })
+      .execute();
+
+    const noDeposit = await app.request("/api/bookings", {
+      method: "POST",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        room_id: roomId,
+        guest_name: "No Deposit",
+        check_in_date: "2026-07-01",
+        check_out_date: "2026-07-03",
+        rate_minor: 500000,
+      }),
+    });
+    expect(noDeposit.status).toBe(409);
+    await expect(noDeposit.json()).resolves.toMatchObject({
+      error: "deposit_required",
+      minimum_deposit_minor: 100000,
+    });
+
+    const created = await app.request("/api/bookings", {
+      method: "POST",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        room_id: roomId,
+        guest_name: "Deposit Guest",
+        check_in_date: "2026-07-01",
+        check_out_date: "2026-07-03",
+        rate_minor: 500000,
+        deposit_minor: 100000,
+        deposit_method: "cash",
+        deposit_reference: "CASH-001",
+      }),
+    });
+    expect(created.status).toBe(201);
+    const booking = (await created.json()) as {
+      id: string;
+      balance_minor: number;
+      payments: Array<{ kind: string; amount_minor: number }>;
+    };
+    expect(booking.balance_minor).toBe(900000);
+    expect(booking.payments).toMatchObject([
+      { kind: "deposit", amount_minor: 100000 },
+    ]);
+
+    const summary = await app.request(
+      `/api/bookings/outstanding-summary?venue_id=${fixture.venueId}`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(summary.status).toBe(200);
+    await expect(summary.json()).resolves.toMatchObject({
+      count: 1,
+      total_minor: 900000,
+    });
+
+    const cashierResponse = await app.request("/api/staff", {
+      method: "POST",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Cash", pin: "3333", role: "cashier" }),
+    });
+    expect(cashierResponse.status).toBe(201);
+    const cashier = (await cashierResponse.json()) as { id: string };
+    const cashierLogin = await login(
+      app,
+      { ...fixture, userId: cashier.id, role: "cashier" },
+      "3333",
+    );
+    const deniedSummary = await app.request(
+      `/api/bookings/outstanding-summary?venue_id=${fixture.venueId}`,
+      { headers: { cookie: cashierLogin.cookie } },
+    );
+    expect(deniedSummary.status).toBe(403);
+
+    const checkInDenied = await app.request(
+      `/api/bookings/${booking.id}/check-in`,
+      { method: "POST", headers: { cookie: cashierLogin.cookie } },
+    );
+    expect(checkInDenied.status).toBe(409);
+    await expect(checkInDenied.json()).resolves.toMatchObject({
+      error: "check_in_payment_required",
+    });
+
+    const checkInException = await app.request(
+      `/api/bookings/${booking.id}/check-in`,
+      {
+        method: "POST",
+        headers: { cookie: owner.cookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          exception_notes: "Owner approved arrival balance plan.",
+        }),
+      },
+    );
+    expect(checkInException.status).toBe(200);
+    await expect(checkInException.json()).resolves.toMatchObject({
+      status: "checked_in",
+      check_in_exception: "Owner approved arrival balance plan.",
+    });
+
+    const checkOutDenied = await app.request(
+      `/api/bookings/${booking.id}/check-out`,
+      { method: "POST", headers: { cookie: owner.cookie } },
+    );
+    expect(checkOutDenied.status).toBe(409);
+    await expect(checkOutDenied.json()).resolves.toMatchObject({
+      error: "balance_outstanding",
+    });
+
+    const checkOutException = await app.request(
+      `/api/bookings/${booking.id}/check-out`,
+      {
+        method: "POST",
+        headers: { cookie: owner.cookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          exception_notes: "Owner approved corporate checkout.",
+        }),
+      },
+    );
+    expect(checkOutException.status).toBe(200);
+    await expect(checkOutException.json()).resolves.toMatchObject({
+      status: "checked_out",
+      check_out_exception: "Owner approved corporate checkout.",
+      room_status: "cleaning",
+    });
+
+    await db
+      .updateTable("rooms")
+      .set({ status: "available", updated_at: now })
+      .where("id", "=", roomId)
+      .execute();
+    const cancellable = await app.request("/api/bookings", {
+      method: "POST",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        room_id: roomId,
+        guest_name: "Cancel Guest",
+        check_in_date: "2026-08-01",
+        check_out_date: "2026-08-02",
+        rate_minor: 500000,
+        deposit_minor: 100000,
+      }),
+    });
+    const cancellableBooking = (await cancellable.json()) as { id: string };
+    const cancelled = await app.request(
+      `/api/bookings/${cancellableBooking.id}/cancel`,
+      {
+        method: "POST",
+        headers: { cookie: owner.cookie, "content-type": "application/json" },
+        body: JSON.stringify({ reason: "Guest changed plans." }),
+      },
+    );
+    expect(cancelled.status).toBe(200);
+    await expect(cancelled.json()).resolves.toMatchObject({
+      status: "cancelled",
+      cancellation_penalty_minor: 100000,
+      cancellation_reason: "Guest changed plans.",
+    });
+  });
+
+  it("enforces reservation deposits, credits seats and applies cancellation penalties", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Reservation Deposits");
+    const menu = await addMenu(db, fixture);
+    const app = appFor(db);
+    const owner = await login(app, fixture);
+
+    const missingDeposit = await app.request("/api/reservations", {
+      method: "POST",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        table_id: menu.secondTableId,
+        guest_name: "Needs Deposit",
+        party_size: 2,
+        reservation_date: "2026-09-01",
+        reservation_time: "19:00",
+        status: "confirmed",
+      }),
+    });
+    expect(missingDeposit.status).toBe(409);
+    await expect(missingDeposit.json()).resolves.toMatchObject({
+      error: "deposit_required",
+      minimum_deposit_minor: 100000,
+    });
+
+    const lowDeposit = await app.request("/api/reservations", {
+      method: "POST",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        table_id: menu.secondTableId,
+        guest_name: "Low Deposit",
+        party_size: 2,
+        reservation_date: "2026-09-01",
+        reservation_time: "19:00",
+        status: "confirmed",
+        deposit_minor: 50000,
+      }),
+    });
+    expect(lowDeposit.status).toBe(400);
+    await expect(lowDeposit.json()).resolves.toMatchObject({
+      error: "deposit_below_minimum",
+    });
+
+    const created = await app.request("/api/reservations", {
+      method: "POST",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        table_id: menu.secondTableId,
+        guest_name: "Seated Guest",
+        party_size: 2,
+        reservation_date: "2026-09-02",
+        reservation_time: "20:00",
+        status: "confirmed",
+        deposit_minor: 100000,
+        deposit_method: "mpesa_manual",
+        deposit_reference: "MPESA-123",
+      }),
+    });
+    expect(created.status).toBe(201);
+    const reservation = (await created.json()) as {
+      id: string;
+      deposit_status: string;
+    };
+    const tableReserved = await db
+      .selectFrom("dining_tables")
+      .select("status")
+      .where("id", "=", menu.secondTableId)
+      .executeTakeFirst();
+    expect(tableReserved?.status).toBe("reserved");
+
+    const seated = await app.request(`/api/reservations/${reservation.id}`, {
+      method: "PATCH",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify({ status: "seated" }),
+    });
+    expect(seated.status).toBe(200);
+    await expect(seated.json()).resolves.toMatchObject({
+      status: "seated",
+      deposit_status: "credited",
+    });
+    const tableOccupied = await db
+      .selectFrom("dining_tables")
+      .select("status")
+      .where("id", "=", menu.secondTableId)
+      .executeTakeFirst();
+    expect(tableOccupied?.status).toBe("occupied");
+
+    const cancellable = await app.request("/api/reservations", {
+      method: "POST",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        venue_id: fixture.venueId,
+        table_id: menu.tableId,
+        guest_name: "Cancel Reservation",
+        party_size: 2,
+        reservation_date: "2026-09-03",
+        reservation_time: "18:00",
+        status: "confirmed",
+        deposit_minor: 100000,
+        deposit_method: "cash",
+      }),
+    });
+    expect(cancellable.status).toBe(201);
+    const cancellableReservation = (await cancellable.json()) as {
+      id: string;
+    };
+    const cancelled = await app.request(
+      `/api/reservations/${cancellableReservation.id}`,
+      {
+        method: "PATCH",
+        headers: { cookie: owner.cookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          status: "cancelled",
+          cancellation_reason: "Guest cancelled.",
+        }),
+      },
+    );
+    expect(cancelled.status).toBe(200);
+    await expect(cancelled.json()).resolves.toMatchObject({
+      status: "cancelled",
+      cancellation_penalty_minor: 50000,
+      cancellation_reason: "Guest cancelled.",
+    });
+    const penaltyRows = await db
+      .selectFrom("reservation_payments")
+      .select(["kind", "amount_minor"])
+      .where("tenant_id", "=", fixture.tenantId)
+      .where("reservation_id", "=", cancellableReservation.id)
+      .where("kind", "=", "penalty")
+      .execute();
+    expect(penaltyRows).toEqual([{ kind: "penalty", amount_minor: 50000 }]);
   });
 
   it("keeps availability, delivery, notifications and room transitions consistent", async () => {
@@ -3075,6 +3504,7 @@ describe("menu, floor and orders", () => {
         check_in_date: "2026-03-01",
         check_out_date: "2026-03-03",
         rate_minor: 500000,
+        deposit_minor: 500000,
       }),
     });
     expect(bookingResponse.status).toBe(201);
@@ -3731,6 +4161,9 @@ describe("edge updates", () => {
         reservation_date: "2026-06-01",
         reservation_time: "19:00",
         status: "confirmed",
+        deposit_minor: 100000,
+        deposit_method: "mpesa_manual",
+        deposit_reference: "RES-DEP-001",
       }),
     });
     expect(created.status).toBe(201);
@@ -3738,11 +4171,19 @@ describe("edge updates", () => {
       id: string;
       table_name: string;
       status: string;
+      deposit_minor: number;
+      deposit_status: string;
+      payments: Array<{ kind: string; amount_minor: number }>;
     };
     expect(reservation).toMatchObject({
       table_name: "T1",
       status: "confirmed",
+      deposit_minor: 100000,
+      deposit_status: "paid",
     });
+    expect(reservation.payments).toMatchObject([
+      { kind: "deposit", amount_minor: 100000 },
+    ]);
 
     const table = await db
       .selectFrom("dining_tables")

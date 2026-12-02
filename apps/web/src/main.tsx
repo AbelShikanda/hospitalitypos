@@ -344,6 +344,11 @@ type VenueSettings = {
   update_auto: boolean;
   update_window_start: string;
   update_window_end: string;
+  reservation_min_deposit_minor: number;
+  reservation_cancellation_percent: number;
+  booking_min_deposit_minor: number;
+  booking_cancellation_percent: number;
+  check_in_minimum_percent: number;
 };
 
 type UpdateStatus = {
@@ -429,12 +434,28 @@ type BookingCharge = {
 
 type BookingPayment = {
   id: string;
+  kind: string;
   method: string;
   amount_minor: number;
   reference: string | null;
+  proof: string | null;
   notes: string | null;
   created_by_name: string | null;
   created_at: string;
+};
+
+type OutstandingSummary = {
+  count: number;
+  total_minor: number;
+  bookings: Array<{
+    booking_id: string;
+    guest_name: string;
+    room_number: string;
+    status: string;
+    balance_minor: number;
+    paid_minor: number;
+    total_minor: number;
+  }>;
 };
 
 type Booking = {
@@ -453,6 +474,12 @@ type Booking = {
   status: string;
   rate_minor: number;
   deposit_minor: number;
+  deposit_method: string | null;
+  deposit_reference: string | null;
+  cancellation_penalty_minor: number;
+  cancellation_reason: string | null;
+  check_in_exception: string | null;
+  check_out_exception: string | null;
   notes: string | null;
   nights: number;
   room_total_minor: number;
@@ -479,6 +506,18 @@ type AvailabilityRoom = {
   beds: string;
 };
 
+type ReservationPayment = {
+  id: string;
+  kind: string;
+  method: string;
+  amount_minor: number;
+  reference: string | null;
+  proof: string | null;
+  notes: string | null;
+  created_by_name: string | null;
+  created_at: string;
+};
+
 type Reservation = {
   id: string;
   venue_id: string;
@@ -492,7 +531,15 @@ type Reservation = {
   reservation_date: string;
   reservation_time: string;
   status: string;
+  deposit_minor: number;
+  deposit_method: string | null;
+  deposit_reference: string | null;
+  deposit_notes: string | null;
+  deposit_status: string;
+  cancellation_penalty_minor: number;
+  cancellation_reason: string | null;
   notes: string | null;
+  payments: ReservationPayment[];
   created_at: string;
   updated_at: string;
 };
@@ -2415,6 +2462,11 @@ function ReservationsView({ venueId }: { venueId: string }) {
   const [reservationTime, setReservationTime] = useState("19:00");
   const [tableId, setTableId] = useState("");
   const [createStatus, setCreateStatus] = useState("reserved");
+  const [deposit, setDeposit] = useState("0");
+  const [depositMethod, setDepositMethod] = useState("cash");
+  const [depositReference, setDepositReference] = useState("");
+  const [depositNotes, setDepositNotes] = useState("");
+  const [minimumDeposit, setMinimumDeposit] = useState(100000);
   const [notes, setNotes] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -2452,6 +2504,18 @@ function ReservationsView({ venueId }: { venueId: string }) {
     request<Floor>(`/api/floor?venue_id=${encodeURIComponent(venueId)}`)
       .then(setFloor)
       .catch(() => undefined);
+    request<VenueSettings>(
+      `/api/settings?venue_id=${encodeURIComponent(venueId)}`,
+    )
+      .then((settings) => {
+        setMinimumDeposit(settings.reservation_min_deposit_minor);
+        setDeposit((current) =>
+          current === "0"
+            ? (settings.reservation_min_deposit_minor / 100).toFixed(2)
+            : current,
+        );
+      })
+      .catch(() => undefined);
   }, [venueId]);
 
   function resetForm() {
@@ -2463,6 +2527,10 @@ function ReservationsView({ venueId }: { venueId: string }) {
     setTableId("");
     setNotes("");
     setCreateStatus("reserved");
+    setDeposit((minimumDeposit / 100).toFixed(2));
+    setDepositMethod("cash");
+    setDepositReference("");
+    setDepositNotes("");
   }
 
   function beginEdit(reservation: Reservation) {
@@ -2474,6 +2542,10 @@ function ReservationsView({ venueId }: { venueId: string }) {
     setReservationDate(reservation.reservation_date);
     setReservationTime(reservation.reservation_time);
     setTableId(reservation.table_id ?? "");
+    setDeposit((reservation.deposit_minor / 100).toFixed(2));
+    setDepositMethod(reservation.deposit_method ?? "cash");
+    setDepositReference(reservation.deposit_reference ?? "");
+    setDepositNotes(reservation.deposit_notes ?? "");
     setNotes(reservation.notes ?? "");
     setExpandedId(reservation.id);
     setNotice("");
@@ -2484,11 +2556,24 @@ function ReservationsView({ venueId }: { venueId: string }) {
     if (!guestName.trim() || !reservationDate || !reservationTime) return;
     setBusy(true);
     setError("");
+    const depositMinor = toMinor(Number(deposit) || 0);
     const base = {
       guest_name: guestName.trim(),
       party_size: Math.max(1, Number(partySize) || 1),
       reservation_date: reservationDate,
       reservation_time: reservationTime,
+      deposit_minor: depositMinor,
+      ...(depositMinor > 0
+        ? {
+            deposit_method: depositMethod,
+            ...(depositReference.trim()
+              ? { deposit_reference: depositReference.trim() }
+              : {}),
+            ...(depositNotes.trim()
+              ? { deposit_notes: depositNotes.trim() }
+              : {}),
+          }
+        : {}),
     };
     try {
       if (editingId) {
@@ -2526,7 +2611,11 @@ function ReservationsView({ venueId }: { venueId: string }) {
             ? "That table already has a reservation close to this time."
             : cause.message === "party_exceeds_table_capacity"
               ? "The party is larger than the selected table."
-              : `Reservation failed: ${cause.message}`
+              : cause.message === "deposit_required"
+                ? `A deposit of at least ${money(minimumDeposit)} is required to confirm this table reservation.`
+                : cause.message === "deposit_below_minimum"
+                  ? `The deposit must be at least ${money(minimumDeposit)}.`
+                  : `Reservation failed: ${cause.message}`
           : "Reservation failed.",
       );
     } finally {
@@ -2672,6 +2761,53 @@ function ReservationsView({ venueId }: { venueId: string }) {
                 <option value="confirmed">Confirmed</option>
               </select>
             </label>
+            {tableId || createStatus === "confirmed" || deposit !== "0" ? (
+              <>
+                <label>
+                  <span>Deposit (KES)</span>
+                  <input
+                    type="number"
+                    min={minimumDeposit / 100}
+                    step={0.01}
+                    value={deposit}
+                    onChange={(event) => setDeposit(event.target.value)}
+                  />
+                  <small className="muted">
+                    Minimum {money(minimumDeposit)}
+                  </small>
+                </label>
+                <label>
+                  <span>Payment method</span>
+                  <select
+                    value={depositMethod}
+                    onChange={(event) => setDepositMethod(event.target.value)}
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="mpesa_manual">M-Pesa manual</option>
+                    <option value="mpesa_stk">M-Pesa STK</option>
+                    <option value="pdq_card">Card</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Payment proof / reference</span>
+                  <input
+                    value={depositReference}
+                    onChange={(event) =>
+                      setDepositReference(event.target.value)
+                    }
+                    placeholder="M-Pesa code, receipt or card reference"
+                  />
+                </label>
+                <label>
+                  <span>Deposit notes</span>
+                  <input
+                    value={depositNotes}
+                    onChange={(event) => setDepositNotes(event.target.value)}
+                    placeholder="Optional explanation for a higher deposit"
+                  />
+                </label>
+              </>
+            ) : null}
             <label className="reservation-notes">
               <span>Notes</span>
               <textarea
@@ -2775,6 +2911,13 @@ function ReservationsView({ venueId }: { venueId: string }) {
                     {reservation.guest_phone ? <span>{reservation.guest_phone}</span> : null}
                     {reservation.guest_email ? <span>{reservation.guest_email}</span> : null}
                   </div>
+                  <small>
+                    Deposit {money(reservation.deposit_minor)} ·{" "}
+                    {reservation.deposit_status.replace("_", " ")}
+                    {reservation.cancellation_penalty_minor > 0
+                      ? ` · penalty ${money(reservation.cancellation_penalty_minor)}`
+                      : ""}
+                  </small>
                   {reservation.notes ? <small>{reservation.notes}</small> : null}
                   <div className="room-actions">
                     {reservation.status === "reserved" ? (
@@ -2852,6 +2995,36 @@ function ReservationsView({ venueId }: { venueId: string }) {
                       <div>
                         <dt>Updated</dt>
                         <dd>{new Date(reservation.updated_at).toLocaleString("en-KE")}</dd>
+                      </div>
+                      <div>
+                        <dt>Deposit history</dt>
+                        <dd>
+                          {(reservation.payments ?? []).length === 0 ? (
+                            "No transactions."
+                          ) : (
+                            <div className="transaction-history">
+                              {reservation.payments.map((payment) => (
+                                <div key={payment.id}>
+                                  <span>
+                                    {payment.kind} · {payment.method}
+                                    {payment.reference
+                                      ? ` · ${payment.reference}`
+                                      : ""}
+                                  </span>
+                                  <strong>
+                                    {money(payment.amount_minor)}
+                                  </strong>
+                                  <small>
+                                    {new Date(payment.created_at).toLocaleString(
+                                      "en-KE",
+                                    )}{" "}
+                                    · {payment.created_by_name ?? "System"}
+                                  </small>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </dd>
                       </div>
                     </dl>
                   ) : null}
@@ -3011,7 +3184,7 @@ function ActivityView({ venueId }: { venueId: string }) {
                     {event.entity_id ? ` · ${event.entity_id}` : ""}
                   </span>
                 </summary>
-                <pre>{formatAuditDetails(event.details)}</pre>
+                <AuditDetails details={event.details} />
               </details>
             ))}
           </div>
@@ -3031,13 +3204,105 @@ function ActivityView({ venueId }: { venueId: string }) {
   );
 }
 
-function formatAuditDetails(details: string | null) {
-  if (!details) return "No request details.";
-  try {
-    return JSON.stringify(JSON.parse(details), null, 2);
-  } catch {
-    return details;
+function formatAuditValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
   }
+  return JSON.stringify(value);
+}
+
+function AuditDetails({ details }: { details: string | null }) {
+  if (!details) return <p className="muted">No request details.</p>;
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const value = JSON.parse(details) as unknown;
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      parsed = value as Record<string, unknown>;
+    }
+  } catch {
+    return <pre>{details}</pre>;
+  }
+  if (!parsed) return <pre>{details}</pre>;
+
+  const changes =
+    parsed.changes && typeof parsed.changes === "object"
+      ? (parsed.changes as Record<
+          string,
+          { before?: unknown; after?: unknown }
+        >)
+      : null;
+  const before =
+    parsed.before && typeof parsed.before === "object"
+      ? (parsed.before as Record<string, unknown>)
+      : null;
+  const after =
+    parsed.after && typeof parsed.after === "object"
+      ? (parsed.after as Record<string, unknown>)
+      : null;
+  const fallbackChanges: Record<string, { before?: unknown; after?: unknown }> =
+    changes ??
+    (before || after
+      ? Object.fromEntries(
+          [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
+            .filter(
+              (key) =>
+                JSON.stringify((before ?? {})[key]) !==
+                JSON.stringify((after ?? {})[key]),
+            )
+            .map((key) => [
+              key,
+              { before: (before ?? {})[key], after: (after ?? {})[key] },
+            ]),
+        )
+      : {});
+  const fields = Object.entries(fallbackChanges);
+  const rest = Object.fromEntries(
+    Object.entries(parsed).filter(
+      ([key]) => !["changes", "before", "after"].includes(key),
+    ),
+  );
+
+  return (
+    <div className="audit-details">
+      {fields.length ? (
+        <table className="audit-changes">
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Before</th>
+              <th>After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fields.map(([field, change]) => (
+              <tr key={field}>
+                <td>{field.replaceAll("_", " ")}</td>
+                <td>{formatAuditValue(change.before)}</td>
+                <td>{formatAuditValue(change.after)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="muted">No field changes recorded.</p>
+      )}
+      {Object.keys(rest).length ? (
+        <details className="audit-raw">
+          <summary>Request metadata</summary>
+          <dl>
+            {Object.entries(rest).map(([key, value]) => (
+              <div key={key}>
+                <dt>{key}</dt>
+                <dd>{formatAuditValue(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      ) : null}
+    </div>
+  );
 }
 
 function BillView({
@@ -3745,13 +4010,21 @@ function KdsView({ venueId }: { venueId: string }) {
   const [stationId, setStationId] = useState("");
   const [tickets, setTickets] = useState<KdsTicket[]>([]);
   const [notice, setNotice] = useState("");
+  const [view, setView] = useState<"open" | "closed" | "all">("open");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [dateFilter, setDateFilter] = useState("");
+  const [numberFilter, setNumberFilter] = useState("");
 
   async function refresh() {
     try {
-      const response = await apiFetch(
-        `/api/kds/tickets?venue_id=${encodeURIComponent(venueId)}${stationId ? `&station_id=${encodeURIComponent(stationId)}` : ""}`,
-        { credentials: "same-origin" },
-      );
+      const params = new URLSearchParams({ venue_id: venueId, view });
+      if (stationId) params.set("station_id", stationId);
+      if (statusFilter) params.set("status", statusFilter);
+      if (dateFilter) params.set("date", dateFilter);
+      if (numberFilter.trim()) params.set("number", numberFilter.trim());
+      const response = await apiFetch(`/api/kds/tickets?${params.toString()}`, {
+        credentials: "same-origin",
+      });
       if (!response.ok) throw new Error(`tickets failed (${response.status})`);
       setTickets((await response.json()) as KdsTicket[]);
       setNotice("");
@@ -3794,7 +4067,7 @@ function KdsView({ venueId }: { venueId: string }) {
     );
     source.addEventListener("update", () => void refresh());
     return () => source.close();
-  }, [venueId, stationId]);
+  }, [venueId, stationId, view, statusFilter, dateFilter, numberFilter]);
 
   function nextStatus(status: string): string | null {
     if (status === "open" || status === "sent") return "preparing";
@@ -3835,7 +4108,9 @@ function KdsView({ venueId }: { venueId: string }) {
           <span className="eyebrow">Kitchen display</span>
           <h1>{selected?.name ?? "All stations"}</h1>
           <p className="muted">
-            Live tickets. Pick a station to filter, or keep all stations visible.
+            {view === "closed"
+              ? "Completed kitchen tickets. Served orders no longer clutter the active board."
+              : "Live active tickets. Served orders move to Closed automatically."}
           </p>
         </div>
         <select
@@ -3852,11 +4127,59 @@ function KdsView({ venueId }: { venueId: string }) {
         </select>
       </header>
 
+      <section className="card kds-filters">
+        <div className="segmented">
+          {(["open", "closed", "all"] as const).map((value) => (
+            <button
+              key={value}
+              className={view === value ? "btn-primary" : "theme-button"}
+              type="button"
+              onClick={() => setView(value)}
+            >
+              {value === "open"
+                ? "Open"
+                : value === "closed"
+                  ? "Closed"
+                  : "All"}
+            </button>
+          ))}
+        </div>
+        <label>
+          <span>Status</span>
+          <select
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+          >
+            <option value="">Default for view</option>
+            <option value="preparing">Preparing</option>
+            <option value="ready">Ready</option>
+            <option value="served">Served</option>
+            <option value="closed">Closed</option>
+          </select>
+        </label>
+        <label>
+          <span>Date</span>
+          <input
+            type="date"
+            value={dateFilter}
+            onChange={(event) => setDateFilter(event.target.value)}
+          />
+        </label>
+        <label>
+          <span>Order number</span>
+          <input
+            value={numberFilter}
+            onChange={(event) => setNumberFilter(event.target.value)}
+            placeholder="#0001"
+          />
+        </label>
+      </section>
+
       {notice ? <div className="notice">{notice}</div> : null}
 
       {tickets.length === 0 ? (
         <section className="card empty-state">
-          <h2>No tickets</h2>
+          <h2>No {view === "closed" ? "closed" : "active"} tickets</h2>
           <p className="muted">
             Sent kitchen or bar orders appear here. Choose “All stations” if you
             are not sure which station received the order.
@@ -5916,6 +6239,8 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [outstandingSummary, setOutstandingSummary] =
+    useState<OutstandingSummary | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [stations, setStations] = useState<Station[]>([]);
   const [channels, setChannels] = useState<BookingChannel[]>([]);
@@ -5950,6 +6275,9 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   const [checkOut, setCheckOut] = useState(isoDay(1));
   const [bookingRate, setBookingRate] = useState("0");
   const [deposit, setDeposit] = useState("0");
+  const [depositMethod, setDepositMethod] = useState("cash");
+  const [depositReference, setDepositReference] = useState("");
+  const [minimumBookingDeposit, setMinimumBookingDeposit] = useState(100000);
   const [bookingNotes, setBookingNotes] = useState("");
 
   const [serviceBookingId, setServiceBookingId] = useState("");
@@ -5973,6 +6301,7 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   const bookingFormRef = useRef<HTMLElement | null>(null);
 
   const canBook = ["owner", "manager", "cashier"].includes(role);
+  const canSeeBalances = ["owner", "manager"].includes(role);
   const canManageRooms = role === "owner";
   const isHousekeeping = role === "housekeeping";
   const canSeeOrders = canBook || isHousekeeping;
@@ -5995,6 +6324,8 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
         stationData,
         channelData,
         orderData,
+        outstandingData,
+        settingsData,
       ] = await Promise.all([
         canBook
           ? request<RoomType[]>(
@@ -6023,6 +6354,16 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
               `/api/room-orders?venue_id=${encodeURIComponent(venueId)}`,
             )
           : Promise.resolve([]),
+        canSeeBalances
+          ? request<OutstandingSummary>(
+              `/api/bookings/outstanding-summary?venue_id=${encodeURIComponent(venueId)}`,
+            )
+          : Promise.resolve(null),
+        canBook
+          ? request<VenueSettings>(
+              `/api/settings?venue_id=${encodeURIComponent(venueId)}`,
+            )
+          : Promise.resolve(null),
       ]);
       setRoomTypes(typeData);
       setRooms(roomData);
@@ -6031,6 +6372,15 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
       setStations(stationData);
       setChannels(channelData);
       setRoomOrders(orderData);
+      setOutstandingSummary(outstandingData);
+      if (settingsData) {
+        setMinimumBookingDeposit(settingsData.booking_min_deposit_minor);
+        setDeposit((current) =>
+          current === "0"
+            ? (settingsData.booking_min_deposit_minor / 100).toFixed(2)
+            : current,
+        );
+      }
       setRoomTypeId((current) => current || typeData[0]?.id || "");
     } catch (cause) {
       setError(
@@ -6264,6 +6614,10 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
           check_out_date: checkOut,
           rate_minor: toMinor(Number(bookingRate) || 0),
           deposit_minor: toMinor(Number(deposit) || 0),
+          deposit_method: depositMethod,
+          ...(depositReference.trim()
+            ? { deposit_reference: depositReference.trim() }
+            : {}),
           ...(bookingNotes.trim() ? { notes: bookingNotes.trim() } : {}),
         }),
       });
@@ -6273,7 +6627,9 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
       setAdults("1");
       setChildren("0");
       setBookingSource("manual");
-      setDeposit("0");
+      setDeposit((minimumBookingDeposit / 100).toFixed(2));
+      setDepositMethod("cash");
+      setDepositReference("");
       setBookingNotes("");
       setNotice("Booking created.");
       await refresh();
@@ -6282,7 +6638,9 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
         cause instanceof Error
           ? cause.message === "room_unavailable"
             ? "That room is not available for the selected dates."
-            : `Booking failed: ${cause.message}`
+            : cause.message === "deposit_required"
+              ? `A deposit of at least ${money(minimumBookingDeposit)} is required to confirm this booking.`
+              : `Booking failed: ${cause.message}`
           : "Booking failed.",
       );
     }
@@ -6294,10 +6652,17 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   ) {
     if (action === "cancel" && !window.confirm("Cancel this booking?")) return;
     setError("");
-    try {
-      await request(`/api/bookings/${booking.id}/${action}`, {
+    const send = (body?: Record<string, string>) =>
+      request(`/api/bookings/${booking.id}/${action}`, {
         method: "POST",
+        ...(body ? { body: JSON.stringify(body) } : {}),
       });
+    try {
+      await send(
+        action === "cancel"
+          ? { reason: "Cancelled from Rooms" }
+          : undefined,
+      );
       setNotice(
         action === "check-in"
           ? `${booking.guest_name} checked in.`
@@ -6306,12 +6671,45 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
             : "Booking cancelled.",
       );
       await refresh();
+      return;
     } catch (cause) {
+      const code = cause instanceof Error ? cause.message : "";
+      const needsException =
+        (action === "check-in" && code === "check in payment required") ||
+        (action === "check-out" && code === "balance outstanding");
+      if (needsException && ["owner", "manager"].includes(role)) {
+        const reason = window.prompt(
+          action === "check-in"
+            ? "The guest has not paid the required 50%. Enter the authorized exception reason:"
+            : "A balance is outstanding. Enter the authorized exception reason:",
+        );
+        if (reason && reason.trim().length >= 5) {
+          try {
+            await send({ exception_notes: reason.trim() });
+            setNotice(
+              action === "check-in"
+                ? `${booking.guest_name} checked in with a recorded exception.`
+                : `${booking.guest_name} checked out with a recorded exception.`,
+            );
+            await refresh();
+            return;
+          } catch (retryCause) {
+            setError(
+              retryCause instanceof Error
+                ? `Booking action failed: ${retryCause.message}`
+                : "Booking action failed.",
+            );
+            return;
+          }
+        }
+      }
       setError(
         cause instanceof Error
-          ? cause.message === "balance_outstanding"
+          ? code === "balance outstanding"
             ? "Collect the outstanding balance before check-out."
-            : `Booking action failed: ${cause.message}`
+            : code === "check in payment required"
+              ? "Collect the required deposit before check-in, or record an owner/manager exception."
+              : `Booking action failed: ${code}`
           : "Booking action failed.",
       );
     }
@@ -6550,14 +6948,50 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
           <span>
             <strong>{statusCounts.available ?? 0}</strong> ready
           </span>
-          <span>
-            <strong>{money(outstanding)}</strong> outstanding
-          </span>
+          {canSeeBalances ? (
+            <span>
+              <strong>{money(outstandingSummary?.total_minor ?? outstanding)}</strong>{" "}
+              outstanding
+            </span>
+          ) : null}
         </div>
       </header>
 
       {notice ? <div className="notice">{notice}</div> : null}
       {error ? <p className="login-error">{error}</p> : null}
+
+      {canSeeBalances && outstandingSummary ? (
+        <section className="card outstanding-panel" aria-label="Room balances">
+          <header className="area-head">
+            <h2>Outstanding room balances</h2>
+            <span>
+              {outstandingSummary.count} booking
+              {outstandingSummary.count === 1 ? "" : "s"} ·{" "}
+              {money(outstandingSummary.total_minor)}
+            </span>
+          </header>
+          {outstandingSummary.bookings.length === 0 ? (
+            <p className="muted">No room balances are outstanding.</p>
+          ) : (
+            <div className="outstanding-list">
+              {outstandingSummary.bookings.map((row) => (
+                <div className="outstanding-row" key={row.booking_id}>
+                  <span>
+                    <strong>Room {row.room_number}</strong> · {row.guest_name}
+                  </span>
+                  <span className={`status-badge status-badge--${row.status}`}>
+                    {row.status.replace("_", " ")}
+                  </span>
+                  <strong>{money(row.balance_minor)}</strong>
+                  <small>
+                    Paid {money(row.paid_minor)} of {money(row.total_minor)}
+                  </small>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
 
       <section className="room-summary-grid" aria-label="Daily operations">
         <div className="summary-card summary-card--available">
@@ -7089,10 +7523,35 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
                   <span>Deposit (KES)</span>
                   <input
                     type="number"
-                    min={0}
+                    min={minimumBookingDeposit / 100}
                     step={0.01}
                     value={deposit}
                     onChange={(event) => setDeposit(event.target.value)}
+                  />
+                  <small className="muted">
+                    Minimum {money(minimumBookingDeposit)}
+                  </small>
+                </label>
+                <label>
+                  <span>Deposit method</span>
+                  <select
+                    value={depositMethod}
+                    onChange={(event) => setDepositMethod(event.target.value)}
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="mpesa_manual">M-Pesa manual</option>
+                    <option value="mpesa_stk">M-Pesa STK</option>
+                    <option value="pdq_card">Card</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Payment proof / reference</span>
+                  <input
+                    value={depositReference}
+                    onChange={(event) =>
+                      setDepositReference(event.target.value)
+                    }
+                    placeholder="M-Pesa code, receipt or card reference"
                   />
                 </label>
                 <label className="form-wide">
@@ -7444,7 +7903,7 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
                               booking.payments.map((payment) => (
                                 <div className="detail-row" key={payment.id}>
                                   <span>
-                                    {payment.method}
+                                    {payment.kind} · {payment.method}
                                     {payment.reference
                                       ? ` · ${payment.reference}`
                                       : ""}
@@ -7935,6 +8394,11 @@ function SettingsView({
   const [tipEnabled, setTipEnabled] = useState(false);
   const [tipThreshold, setTipThreshold] = useState("0");
   const [tipPercent, setTipPercent] = useState("0");
+  const [reservationDeposit, setReservationDeposit] = useState("1000");
+  const [reservationPenalty, setReservationPenalty] = useState("50");
+  const [bookingDeposit, setBookingDeposit] = useState("1000");
+  const [bookingPenalty, setBookingPenalty] = useState("100");
+  const [checkInMinimum, setCheckInMinimum] = useState("50");
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [updateAuto, setUpdateAuto] = useState(false);
   const [updateWindowStart, setUpdateWindowStart] = useState("02:00");
@@ -8061,6 +8525,19 @@ function SettingsView({
       setTipEnabled(settingsResult.value.tip_enabled);
       setTipThreshold(String(settingsResult.value.tip_threshold_minor / 100));
       setTipPercent(String(settingsResult.value.tip_percent));
+      setReservationDeposit(
+        String(settingsResult.value.reservation_min_deposit_minor / 100),
+      );
+      setReservationPenalty(
+        String(settingsResult.value.reservation_cancellation_percent),
+      );
+      setBookingDeposit(
+        String(settingsResult.value.booking_min_deposit_minor / 100),
+      );
+      setBookingPenalty(
+        String(settingsResult.value.booking_cancellation_percent),
+      );
+      setCheckInMinimum(String(settingsResult.value.check_in_minimum_percent));
       setUpdateAuto(settingsResult.value.update_auto);
       setUpdateWindowStart(settingsResult.value.update_window_start);
       setUpdateWindowEnd(settingsResult.value.update_window_end);
@@ -8203,6 +8680,49 @@ function SettingsView({
         cause instanceof Error
           ? `Stock setting failed: ${cause.message}`
           : "Stock setting failed.",
+      );
+    }
+  }
+
+
+  async function saveDepositRules() {
+    setError("");
+    try {
+      const updated = await request<VenueSettings>("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          venue_id: venueId,
+          reservation_min_deposit_minor: toMinor(
+            Number(reservationDeposit) || 0,
+          ),
+          reservation_cancellation_percent: Math.round(
+            Math.max(0, Math.min(100, Number(reservationPenalty) || 0)),
+          ),
+          booking_min_deposit_minor: toMinor(Number(bookingDeposit) || 0),
+          booking_cancellation_percent: Math.round(
+            Math.max(0, Math.min(100, Number(bookingPenalty) || 0)),
+          ),
+          check_in_minimum_percent: Math.round(
+            Math.max(0, Math.min(100, Number(checkInMinimum) || 0)),
+          ),
+        }),
+      });
+      setSettings(updated);
+      setReservationDeposit(
+        String(updated.reservation_min_deposit_minor / 100),
+      );
+      setReservationPenalty(
+        String(updated.reservation_cancellation_percent),
+      );
+      setBookingDeposit(String(updated.booking_min_deposit_minor / 100));
+      setBookingPenalty(String(updated.booking_cancellation_percent));
+      setCheckInMinimum(String(updated.check_in_minimum_percent));
+      setNotice("Deposit and cancellation rules saved.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `Deposit settings failed: ${cause.message}`
+          : "Deposit settings failed.",
       );
     }
   }
@@ -8646,6 +9166,81 @@ function SettingsView({
                 Z-report.
               </p>
             </section>
+
+          <section className="card bill-card">
+            <header className="area-head">
+              <h2>Deposits & cancellations</h2>
+              <span>reservations and rooms</span>
+            </header>
+            <div className="bill-controls">
+              <label>
+                <span>Table reservation minimum (KES)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  value={reservationDeposit}
+                  onChange={(event) =>
+                    setReservationDeposit(event.target.value)
+                  }
+                />
+              </label>
+              <label>
+                <span>Reservation cancellation penalty (%)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={reservationPenalty}
+                  onChange={(event) =>
+                    setReservationPenalty(event.target.value)
+                  }
+                />
+              </label>
+              <label>
+                <span>Room booking minimum (KES)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  value={bookingDeposit}
+                  onChange={(event) => setBookingDeposit(event.target.value)}
+                />
+              </label>
+              <label>
+                <span>Room cancellation penalty (%)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={bookingPenalty}
+                  onChange={(event) => setBookingPenalty(event.target.value)}
+                />
+              </label>
+              <label>
+                <span>Check-in minimum paid (%)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={checkInMinimum}
+                  onChange={(event) => setCheckInMinimum(event.target.value)}
+                />
+              </label>
+              <button
+                className="btn-primary"
+                type="button"
+                onClick={() => void saveDepositRules()}
+              >
+                Save deposit rules
+              </button>
+            </div>
+            <p className="muted">
+              Deposits are recorded as customer transactions against the
+              reservation or room folio. Owners and managers can authorize
+              documented exceptions at check-in and check-out.
+            </p>
+          </section>
 
           <section className="card bill-card">
             <header className="area-head">

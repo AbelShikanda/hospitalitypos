@@ -119,6 +119,11 @@ export const updateVenueSettingsSchema = z.object({
   update_auto: z.boolean().optional(),
   update_window_start: updateTimeSchema.optional(),
   update_window_end: updateTimeSchema.optional(),
+  reservation_min_deposit_minor: z.number().int().nonnegative().optional(),
+  reservation_cancellation_percent: z.number().int().min(0).max(100).optional(),
+  booking_min_deposit_minor: z.number().int().nonnegative().optional(),
+  booking_cancellation_percent: z.number().int().min(0).max(100).optional(),
+  check_in_minimum_percent: z.number().int().min(0).max(100).optional(),
 });
 
 export const venueSettingsSchema = z.object({
@@ -130,6 +135,11 @@ export const venueSettingsSchema = z.object({
   update_auto: z.boolean(),
   update_window_start: z.string(),
   update_window_end: z.string(),
+  reservation_min_deposit_minor: z.number().int().nonnegative(),
+  reservation_cancellation_percent: z.number().int().min(0).max(100),
+  booking_min_deposit_minor: z.number().int().nonnegative(),
+  booking_cancellation_percent: z.number().int().min(0).max(100),
+  check_in_minimum_percent: z.number().int().min(0).max(100),
 });
 
 export const feedbackCategorySchema = z.enum([
@@ -594,6 +604,8 @@ export const createBookingSchema = z.object({
   check_out_date: isoDate,
   rate_minor: z.number().int().nonnegative(),
   deposit_minor: z.number().int().nonnegative().default(0),
+  deposit_method: paymentMethodSchema.optional(),
+  deposit_reference: z.string().max(120).optional(),
   source: bookingSourceSchema.default("manual"),
   notes: z.string().max(500).optional(),
 });
@@ -608,8 +620,18 @@ export const updateBookingSchema = z.object({
   check_out_date: isoDate.optional(),
   rate_minor: z.number().int().nonnegative().optional(),
   deposit_minor: z.number().int().nonnegative().optional(),
+  deposit_method: paymentMethodSchema.optional(),
+  deposit_reference: z.string().max(120).nullable().optional(),
   source: bookingSourceSchema.optional(),
   notes: z.string().max(500).nullable().optional(),
+});
+
+export const checkInBookingSchema = z.object({
+  exception_notes: z.string().min(5).max(500).optional(),
+});
+
+export const cancelBookingSchema = z.object({
+  reason: z.string().min(3).max(500).optional(),
 });
 
 export const bookingPaymentSchema = z.object({
@@ -652,6 +674,10 @@ export const createReservationSchema = z.object({
   reservation_date: isoDate,
   reservation_time: isoTime,
   status: z.enum(["reserved", "confirmed"]).default("reserved"),
+  deposit_minor: z.number().int().nonnegative().default(0),
+  deposit_method: paymentMethodSchema.optional(),
+  deposit_reference: z.string().max(120).optional(),
+  deposit_notes: z.string().max(500).optional(),
   notes: z.string().max(500).optional(),
 });
 
@@ -664,7 +690,21 @@ export const updateReservationSchema = z.object({
   reservation_date: isoDate.optional(),
   reservation_time: isoTime.optional(),
   status: reservationStatusSchema.optional(),
+  deposit_minor: z.number().int().nonnegative().optional(),
+  deposit_method: paymentMethodSchema.optional(),
+  deposit_reference: z.string().max(120).nullable().optional(),
+  deposit_notes: z.string().max(500).nullable().optional(),
+  cancellation_reason: z.string().max(500).optional(),
   notes: z.string().max(500).nullable().optional(),
+});
+
+export const reservationPaymentSchema = z.object({
+  method: paymentMethodSchema,
+  amount_minor: z.number().int().positive(),
+  reference: z.string().max(120).optional(),
+  proof: z.string().max(240).optional(),
+  notes: z.string().max(500).optional(),
+  idempotency_key: z.string().min(8).max(128).optional(),
 });
 
 export const reservationSchema = z.object({
@@ -681,6 +721,13 @@ export const reservationSchema = z.object({
   reservation_date: z.string(),
   reservation_time: z.string(),
   status: reservationStatusSchema,
+  deposit_minor: z.number().int().nonnegative(),
+  deposit_method: z.string().nullable(),
+  deposit_reference: z.string().nullable(),
+  deposit_notes: z.string().nullable(),
+  deposit_status: z.string(),
+  cancellation_penalty_minor: z.number().int().nonnegative(),
+  cancellation_reason: z.string().nullable(),
   notes: z.string().nullable(),
   created_by: ulid.nullable(),
   created_at: z.string(),
@@ -873,6 +920,9 @@ export type UpdateRoom = z.infer<typeof updateRoomSchema>;
 export type CreateBooking = z.infer<typeof createBookingSchema>;
 export type UpdateBooking = z.infer<typeof updateBookingSchema>;
 export type BookingPayment = z.infer<typeof bookingPaymentSchema>;
+export type CheckInBooking = z.infer<typeof checkInBookingSchema>;
+export type CancelBooking = z.infer<typeof cancelBookingSchema>;
+export type ReservationPayment = z.infer<typeof reservationPaymentSchema>;
 export type CreateBookingChannel = z.infer<typeof createBookingChannelSchema>;
 export type UpdateBookingChannel = z.infer<typeof updateBookingChannelSchema>;
 export type ExternalBooking = z.infer<typeof externalBookingSchema>;

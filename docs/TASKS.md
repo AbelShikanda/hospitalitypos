@@ -173,6 +173,13 @@ and checked out; housekeeping can update room status without cash access.
       changed fields for tracked records; Activity is owner-only.
 - [x] Shift history supports date, staff, status and search filters, sorting and
       incremental loading.
+- [x] Configurable venue deposit and cancellation rules; booking/reservation
+      deposit ledgers, cancellation penalties and credited reservation deposits.
+- [x] Check-in minimum payment and checkout balance locks, with owner/manager
+      exception notes stored and audited.
+- [x] KDS active/closed views with status, date and order-number filters.
+- [x] Owner/manager room outstanding-balance summary; hidden from other roles.
+- [x] Readable audit before/after details and append-only retention guidance.
 
 ---
 

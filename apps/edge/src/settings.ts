@@ -13,6 +13,11 @@ export interface VenueSettings {
   update_auto: boolean;
   update_window_start: string;
   update_window_end: string;
+  reservation_min_deposit_minor: number;
+  reservation_cancellation_percent: number;
+  booking_min_deposit_minor: number;
+  booking_cancellation_percent: number;
+  check_in_minimum_percent: number;
 }
 
 export async function getVenueSettings(
@@ -35,6 +40,13 @@ export async function getVenueSettings(
     update_auto: row ? row.update_auto === 1 : false,
     update_window_start: row?.update_window_start ?? "02:00",
     update_window_end: row?.update_window_end ?? "05:00",
+    reservation_min_deposit_minor:
+      row?.reservation_min_deposit_minor ?? 100000,
+    reservation_cancellation_percent:
+      row?.reservation_cancellation_percent ?? 50,
+    booking_min_deposit_minor: row?.booking_min_deposit_minor ?? 100000,
+    booking_cancellation_percent: row?.booking_cancellation_percent ?? 100,
+    check_in_minimum_percent: row?.check_in_minimum_percent ?? 50,
   };
 }
 
@@ -92,6 +104,21 @@ export function registerSettingsRoutes(app: Hono<AppEnv>, db: Db) {
           parsed.data.update_window_start ?? current.update_window_start,
         update_window_end:
           parsed.data.update_window_end ?? current.update_window_end,
+        reservation_min_deposit_minor:
+          parsed.data.reservation_min_deposit_minor ??
+          current.reservation_min_deposit_minor,
+        reservation_cancellation_percent:
+          parsed.data.reservation_cancellation_percent ??
+          current.reservation_cancellation_percent,
+        booking_min_deposit_minor:
+          parsed.data.booking_min_deposit_minor ??
+          current.booking_min_deposit_minor,
+        booking_cancellation_percent:
+          parsed.data.booking_cancellation_percent ??
+          current.booking_cancellation_percent,
+        check_in_minimum_percent:
+          parsed.data.check_in_minimum_percent ??
+          current.check_in_minimum_percent,
       };
       const now = new Date().toISOString();
       await db
@@ -107,6 +134,12 @@ export function registerSettingsRoutes(app: Hono<AppEnv>, db: Db) {
           update_auto: next.update_auto ? 1 : 0,
           update_window_start: next.update_window_start,
           update_window_end: next.update_window_end,
+          reservation_min_deposit_minor: next.reservation_min_deposit_minor,
+          reservation_cancellation_percent:
+            next.reservation_cancellation_percent,
+          booking_min_deposit_minor: next.booking_min_deposit_minor,
+          booking_cancellation_percent: next.booking_cancellation_percent,
+          check_in_minimum_percent: next.check_in_minimum_percent,
           created_at: now,
           updated_at: now,
         })
@@ -119,6 +152,12 @@ export function registerSettingsRoutes(app: Hono<AppEnv>, db: Db) {
             update_auto: next.update_auto ? 1 : 0,
             update_window_start: next.update_window_start,
             update_window_end: next.update_window_end,
+            reservation_min_deposit_minor: next.reservation_min_deposit_minor,
+            reservation_cancellation_percent:
+              next.reservation_cancellation_percent,
+            booking_min_deposit_minor: next.booking_min_deposit_minor,
+            booking_cancellation_percent: next.booking_cancellation_percent,
+            check_in_minimum_percent: next.check_in_minimum_percent,
             updated_at: now,
           }),
         )

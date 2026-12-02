@@ -1269,6 +1269,51 @@ clients revalidate the app shell on launch. Every asset request still carries a
 small revalidation cost for unhashed icons/splash images, which is acceptable
 for a LAN edge node.
 
+## ADR-046 — Deposits and workflow locks are server-enforced
+
+**Status:** Accepted
+
+**Context:** Deposits were optional metadata on bookings and reservations, so a
+client could skip them, cancel without consequence, or check a guest into an
+unpaid room. Reservation and room ledgers also mixed ad-hoc deposit fields with
+payments, which made balances and history inconsistent. Kitchens needed to
+separate active tickets from served/closed ones without loading the whole day.
+
+**Decision:**
+
+- `venue_settings` owns the money rules: reservation minimum deposit and
+  cancellation percent, booking minimum deposit and cancellation percent, and
+  the check-in minimum percent. Owner Settings edits them; defaults are
+  non-zero.
+- Bookings and reservations keep deposit fields for fast display, but every
+  deposit/penalty is also written to their respective payment ledger
+  (`booking_payments.kind`, `reservation_payments.kind`). Cancellation penalties
+  are capped at the amount actually paid.
+- The server enforces the rules: new room bookings require the booking minimum,
+  confirmed table reservations require the reservation minimum, low positive
+  deposits are rejected, check-in requires the configured percentage of the room
+  total, and checkout requires a zero balance.
+- `owner`/`manager` may record a typed check-in/checkout exception only for
+  payment shortfalls; the exception and actor are stored and audited. Other
+  roles cannot override.
+- Cancelling a room booking records the calculated penalty and appends a
+  penalty ledger row. Seating a reservation credits its deposit status without
+  duplicating or losing the ledger entry.
+- KDS exposes `view=open|closed|all` plus status/date/order-number filters;
+  active means `open`, `sent`, `preparing`, `ready`, while served/closed are
+  history.
+- The owner-only Activity view renders changed audit fields as readable
+  before/after values. Retain `audit_events` for the life of the venue and at
+  least seven years, including in backups; there is no in-app purge. Any future
+  retention/export job must be owner-approved and documented.
+
+**Consequences:** Balances are derived from append-only ledger rows rather than
+mutable deposit fields. Money rules are configurable per venue but cannot be
+bypassed by the UI. Exceptions are deliberate, attributed and auditable. The
+owner/manager outstanding summary stays a thin aggregate over booking totals.
+
+---
+
 ## Open decisions (not yet resolved)
 
 - PDQ vendor/bank (e.g. local acquirer, Pesapal, DPO) and protocol (LAN/SDK/

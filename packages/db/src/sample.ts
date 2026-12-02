@@ -756,6 +756,48 @@ async function ensureRooms(
     createdAt?: string;
   };
 
+  async function ensureBookingDeposit(
+    bookingId: string,
+    depositMinor: number,
+  ): Promise<void> {
+    if (depositMinor <= 0) return;
+    const reference = `sample-deposit-${bookingId}`;
+    const existing = await db
+      .selectFrom("booking_payments")
+      .select("id")
+      .where("tenant_id", "=", tenantId)
+      .where("booking_id", "=", bookingId)
+      .where("reference", "=", reference)
+      .executeTakeFirst();
+    if (existing) {
+      await db
+        .updateTable("booking_payments")
+        .set({ amount_minor: depositMinor })
+        .where("id", "=", existing.id)
+        .where("tenant_id", "=", tenantId)
+        .execute();
+      return;
+    }
+    await db
+      .insertInto("booking_payments")
+      .values({
+        id: ulid(),
+        tenant_id: tenantId,
+        venue_id: venueId,
+        booking_id: bookingId,
+        kind: "deposit",
+        method: "legacy",
+        amount_minor: depositMinor,
+        reference,
+        proof: null,
+        notes: "Sample booking deposit",
+        idempotency_key: reference,
+        created_by: null,
+        created_at: now,
+      })
+      .execute();
+  }
+
   async function ensureBooking(booking: SampleBooking): Promise<string> {
     const existing = await db
       .selectFrom("bookings")
@@ -786,6 +828,7 @@ async function ensureRooms(
         })
         .where("id", "=", existing.id)
         .execute();
+      await ensureBookingDeposit(existing.id, booking.depositMinor);
       return existing.id;
     }
     const id = ulid();
@@ -806,6 +849,13 @@ async function ensureRooms(
         status: booking.status,
         rate_minor: booking.rateMinor,
         deposit_minor: booking.depositMinor,
+        deposit_method: booking.depositMinor > 0 ? "legacy" : null,
+        deposit_reference:
+          booking.depositMinor > 0 ? `sample-deposit-${id}` : null,
+        cancellation_penalty_minor: 0,
+        cancellation_reason: null,
+        check_in_exception: null,
+        check_out_exception: null,
         notes: booking.notes,
         source: booking.source,
         created_by: null,
@@ -815,6 +865,7 @@ async function ensureRooms(
         updated_at: now,
       })
       .execute();
+    await ensureBookingDeposit(id, booking.depositMinor);
     return id;
   }
 
@@ -843,9 +894,11 @@ async function ensureRooms(
         tenant_id: tenantId,
         venue_id: venueId,
         booking_id: payment.bookingId,
+        kind: "payment",
         method: payment.method,
         amount_minor: payment.amountMinor,
         reference: payment.reference,
+        proof: null,
         notes: payment.notes,
         idempotency_key: `sample-${payment.reference}`,
         created_by: null,

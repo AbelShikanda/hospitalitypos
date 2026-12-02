@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import type { Kysely, Migration, MigrationProvider } from "kysely";
+import { type Kysely, type Migration, type MigrationProvider } from "kysely";
+import { ulid } from "ulid";
 
 const initial: Migration = {
   async up(db: Kysely<any>) {
@@ -1485,6 +1486,236 @@ const auditsAndReservations: Migration = {
   },
 };
 
+const depositsAndWorkflowLocking: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema
+      .alterTable("venue_settings")
+      .addColumn("reservation_min_deposit_minor", "integer", (column) =>
+        column.notNull().defaultTo(100000),
+      )
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .addColumn("reservation_cancellation_percent", "integer", (column) =>
+        column.notNull().defaultTo(50),
+      )
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .addColumn("booking_min_deposit_minor", "integer", (column) =>
+        column.notNull().defaultTo(100000),
+      )
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .addColumn("booking_cancellation_percent", "integer", (column) =>
+        column.notNull().defaultTo(100),
+      )
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .addColumn("check_in_minimum_percent", "integer", (column) =>
+        column.notNull().defaultTo(50),
+      )
+      .execute();
+
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("deposit_method", "varchar(20)")
+      .execute();
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("deposit_reference", "varchar(120)")
+      .execute();
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("cancellation_penalty_minor", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .execute();
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("cancellation_reason", "text")
+      .execute();
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("check_in_exception", "text")
+      .execute();
+    await db.schema
+      .alterTable("bookings")
+      .addColumn("check_out_exception", "text")
+      .execute();
+
+    await db.schema
+      .alterTable("booking_payments")
+      .addColumn("kind", "varchar(20)", (column) =>
+        column.notNull().defaultTo("payment"),
+      )
+      .execute();
+    await db.schema
+      .alterTable("booking_payments")
+      .addColumn("proof", "varchar(240)")
+      .execute();
+
+    await db.schema
+      .alterTable("reservations")
+      .addColumn("deposit_minor", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .execute();
+    await db.schema
+      .alterTable("reservations")
+      .addColumn("deposit_method", "varchar(20)")
+      .execute();
+    await db.schema
+      .alterTable("reservations")
+      .addColumn("deposit_reference", "varchar(120)")
+      .execute();
+    await db.schema
+      .alterTable("reservations")
+      .addColumn("deposit_notes", "text")
+      .execute();
+    await db.schema
+      .alterTable("reservations")
+      .addColumn("deposit_status", "varchar(20)", (column) =>
+        column.notNull().defaultTo("unpaid"),
+      )
+      .execute();
+    await db.schema
+      .alterTable("reservations")
+      .addColumn("cancellation_penalty_minor", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .execute();
+    await db.schema
+      .alterTable("reservations")
+      .addColumn("cancellation_reason", "text")
+      .execute();
+
+    await db.schema
+      .createTable("reservation_payments")
+      .ifNotExists()
+      .addColumn("id", "char(26)", (column) => column.primaryKey().notNull())
+      .addColumn("tenant_id", "char(26)", (column) => column.notNull())
+      .addColumn("venue_id", "char(26)", (column) => column.notNull())
+      .addColumn("reservation_id", "char(26)", (column) => column.notNull())
+      .addColumn("kind", "varchar(20)", (column) => column.notNull())
+      .addColumn("method", "varchar(20)", (column) => column.notNull())
+      .addColumn("amount_minor", "integer", (column) => column.notNull())
+      .addColumn("reference", "varchar(120)")
+      .addColumn("proof", "varchar(240)")
+      .addColumn("notes", "text")
+      .addColumn("idempotency_key", "varchar(128)")
+      .addColumn("created_by", "char(26)")
+      .addColumn("created_at", "timestamp", (column) => column.notNull())
+      .execute();
+
+    await db.schema
+      .createIndex("reservation_payments_tenant_reservation_idx")
+      .ifNotExists()
+      .on("reservation_payments")
+      .columns(["tenant_id", "reservation_id", "created_at"])
+      .execute();
+    await db.schema
+      .createIndex("reservation_payments_tenant_idempotency_uidx")
+      .ifNotExists()
+      .on("reservation_payments")
+      .columns(["tenant_id", "idempotency_key"])
+      .unique()
+      .execute();
+
+    const deposited = await db
+      .selectFrom("booking_payments")
+      .select(["tenant_id", "booking_id"])
+      .where("kind", "=", "deposit")
+      .execute();
+    const depositedKeys = new Set(
+      deposited.map((row) => `${row.tenant_id}:${row.booking_id}`),
+    );
+    const existing = await db
+      .selectFrom("bookings")
+      .select([
+        "id",
+        "tenant_id",
+        "venue_id",
+        "deposit_minor",
+        "created_by",
+        "created_at",
+      ])
+      .where("deposit_minor", ">", 0)
+      .execute();
+    for (const booking of existing) {
+      if (depositedKeys.has(`${booking.tenant_id}:${booking.id}`)) continue;
+      await db
+        .insertInto("booking_payments")
+        .values({
+          id: ulid(),
+          tenant_id: booking.tenant_id,
+          venue_id: booking.venue_id,
+          booking_id: booking.id,
+          kind: "deposit",
+          method: "legacy",
+          amount_minor: booking.deposit_minor,
+          reference: "migrated deposit",
+          proof: null,
+          notes: "Existing booking deposit",
+          idempotency_key: null,
+          created_by: booking.created_by,
+          created_at: booking.created_at,
+        })
+        .execute();
+    }
+  },
+
+  async down(db: Kysely<any>) {
+    await db.schema.dropTable("reservation_payments").ifExists().execute();
+    await db.schema
+      .alterTable("reservations")
+      .dropColumn("cancellation_reason")
+      .execute();
+    await db.schema
+      .alterTable("reservations")
+      .dropColumn("cancellation_penalty_minor")
+      .execute();
+    await db.schema.alterTable("reservations").dropColumn("deposit_status").execute();
+    await db.schema.alterTable("reservations").dropColumn("deposit_notes").execute();
+    await db.schema.alterTable("reservations").dropColumn("deposit_reference").execute();
+    await db.schema.alterTable("reservations").dropColumn("deposit_method").execute();
+    await db.schema.alterTable("reservations").dropColumn("deposit_minor").execute();
+    await db.schema.alterTable("booking_payments").dropColumn("proof").execute();
+    await db.schema.alterTable("booking_payments").dropColumn("kind").execute();
+    await db.schema.alterTable("bookings").dropColumn("check_out_exception").execute();
+    await db.schema.alterTable("bookings").dropColumn("check_in_exception").execute();
+    await db.schema.alterTable("bookings").dropColumn("cancellation_reason").execute();
+    await db.schema
+      .alterTable("bookings")
+      .dropColumn("cancellation_penalty_minor")
+      .execute();
+    await db.schema.alterTable("bookings").dropColumn("deposit_reference").execute();
+    await db.schema.alterTable("bookings").dropColumn("deposit_method").execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .dropColumn("check_in_minimum_percent")
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .dropColumn("booking_cancellation_percent")
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .dropColumn("booking_min_deposit_minor")
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .dropColumn("reservation_cancellation_percent")
+      .execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .dropColumn("reservation_min_deposit_minor")
+      .execute();
+  },
+};
+
 const migrations: Record<string, Migration> = {
   "001_initial": initial,
   "002_sessions": sessions,
@@ -1509,6 +1740,7 @@ const migrations: Record<string, Migration> = {
   "021_update_settings": updateSettings,
   "022_room_operations_and_notifications": roomOperationsAndNotifications,
   "023_audit_and_reservations": auditsAndReservations,
+  "024_deposits_and_workflow_locking": depositsAndWorkflowLocking,
 };
 
 export const migrationProvider: MigrationProvider = {

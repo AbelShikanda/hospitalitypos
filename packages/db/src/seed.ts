@@ -88,6 +88,11 @@ export async function seed(db: Kysely<Database>): Promise<void> {
       update_auto: 0,
       update_window_start: "02:00",
       update_window_end: "05:00",
+      reservation_min_deposit_minor: 100000,
+      reservation_cancellation_percent: 50,
+      booking_min_deposit_minor: 100000,
+      booking_cancellation_percent: 100,
+      check_in_minimum_percent: 50,
       created_at: now,
       updated_at: now,
     })

@@ -1,5 +1,5 @@
 import { createStationSchema } from "@hpos/contracts";
-import type { Db } from "@hpos/db";
+import { sql, type Db } from "@hpos/db";
 import { newId } from "@hpos/domain";
 import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
@@ -8,7 +8,16 @@ import { subscribeEvents } from "./events.js";
 import { kitchenTicketPayload } from "./kitchen-ticket.js";
 import { loadOrder } from "./orders.js";
 
-const ACTIVE_STATUSES = ["open", "sent", "preparing", "ready", "served"];
+const OPEN_STATUSES = ["open", "sent", "preparing", "ready"];
+const CLOSED_STATUSES = ["served", "closed"];
+const KDS_STATUSES = [
+  "open",
+  "sent",
+  "preparing",
+  "ready",
+  "served",
+  "closed",
+];
 
 export function registerKdsRoutes(app: Hono<AppEnv>, db: Db) {
   app.get("/api/stations", requireAuth(db), async (context) => {
@@ -105,7 +114,17 @@ export function registerKdsRoutes(app: Hono<AppEnv>, db: Db) {
     if (!venue) return context.json({ error: "venue_not_found" }, 404);
 
     const stationId = context.req.query("station_id");
-    const orders = await db
+    const view = context.req.query("view") ?? "open";
+    const status = context.req.query("status");
+    const date = context.req.query("date");
+    const number = (
+      context.req.query("number") ??
+      context.req.query("search") ??
+      ""
+    )
+      .trim()
+      .replace(/^#/, "");
+    let query = db
       .selectFrom("orders")
       .leftJoin("dining_tables", "dining_tables.id", "orders.table_id")
       .leftJoin("bookings", "bookings.id", "orders.booking_id")
@@ -114,10 +133,29 @@ export function registerKdsRoutes(app: Hono<AppEnv>, db: Db) {
       .select("dining_tables.name as table_name")
       .select("rooms.number as room_number")
       .where("orders.tenant_id", "=", auth.tenantId)
-      .where("orders.venue_id", "=", venue.id)
-      .where("orders.status", "in", ACTIVE_STATUSES)
-      .orderBy("orders.created_at")
-      .execute();
+      .where("orders.venue_id", "=", venue.id);
+    if (status) {
+      if (!KDS_STATUSES.includes(status)) {
+        return context.json({ error: "invalid_status" }, 400);
+      }
+      query = query.where("orders.status", "=", status);
+    } else if (view === "closed") {
+      query = query.where("orders.status", "in", CLOSED_STATUSES);
+    } else if (view === "all") {
+      query = query.where("orders.status", "!=", "voided");
+    } else if (view !== "open") {
+      return context.json({ error: "invalid_view" }, 400);
+    } else {
+      query = query.where("orders.status", "in", OPEN_STATUSES);
+    }
+    if (date) {
+      query = query.where(sql<boolean>`date(orders.created_at) = ${date}`);
+    }
+    if (number) {
+      const term = `%${number}%`;
+      query = query.where(sql<boolean>`orders.number like ${term}`);
+    }
+    const orders = await query.orderBy("orders.created_at").execute();
 
     const tickets = await Promise.all(
       orders.map(async (order) => {

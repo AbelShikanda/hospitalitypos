@@ -10,6 +10,7 @@ import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
 import { findAvailableRooms, hasRoomConflict, loadBooking } from "./rooms.js";
+import { getVenueSettings } from "./settings.js";
 
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -378,36 +379,80 @@ export function registerBookingApiRoutes(app: Hono<AppEnv>, db: Db) {
       return context.json({ error: "room_booked" }, 409);
     }
 
+    const settings = await getVenueSettings(
+      db,
+      channel.tenant_id,
+      channel.venue_id,
+    );
+    if (input.deposit_minor < settings.booking_min_deposit_minor) {
+      return context.json(
+        {
+          error: "deposit_required",
+          minimum_deposit_minor: settings.booking_min_deposit_minor,
+        },
+        409,
+      );
+    }
+
     const now = new Date().toISOString();
     const bookingId = newId();
-    await db
-      .insertInto("bookings")
-      .values({
-        id: bookingId,
-        tenant_id: channel.tenant_id,
-        venue_id: channel.venue_id,
-        room_id: room.id,
-        channel_id: channel.id,
-        external_ref: input.external_ref,
-        guest_name: input.guest_name,
-        guest_phone: input.guest_phone ?? null,
-        guest_email: input.guest_email ?? null,
-        adults: input.adults,
-        children: input.children,
-        check_in_date: input.check_in_date,
-        check_out_date: input.check_out_date,
-        status: "booked",
-        rate_minor: input.rate_minor ?? room.base_rate_minor,
-        deposit_minor: input.deposit_minor,
-        notes: input.notes ?? null,
-        source: "api",
-        created_by: null,
-        checked_in_at: null,
-        checked_out_at: null,
-        created_at: now,
-        updated_at: now,
-      })
-      .execute();
+    await db.transaction().execute(async (trx) => {
+      await trx
+        .insertInto("bookings")
+        .values({
+          id: bookingId,
+          tenant_id: channel.tenant_id,
+          venue_id: channel.venue_id,
+          room_id: room.id,
+          channel_id: channel.id,
+          external_ref: input.external_ref,
+          guest_name: input.guest_name,
+          guest_phone: input.guest_phone ?? null,
+          guest_email: input.guest_email ?? null,
+          adults: input.adults,
+          children: input.children,
+          check_in_date: input.check_in_date,
+          check_out_date: input.check_out_date,
+          status: "booked",
+          rate_minor: input.rate_minor ?? room.base_rate_minor,
+          deposit_minor: input.deposit_minor,
+          deposit_method: input.deposit_minor > 0 ? "mpesa_manual" : null,
+          deposit_reference:
+            input.deposit_minor > 0 ? input.external_ref : null,
+          cancellation_penalty_minor: 0,
+          cancellation_reason: null,
+          check_in_exception: null,
+          check_out_exception: null,
+          notes: input.notes ?? null,
+          source: "api",
+          created_by: null,
+          checked_in_at: null,
+          checked_out_at: null,
+          created_at: now,
+          updated_at: now,
+        })
+        .execute();
+      if (input.deposit_minor > 0) {
+        await trx
+          .insertInto("booking_payments")
+          .values({
+            id: newId(),
+            tenant_id: channel.tenant_id,
+            venue_id: channel.venue_id,
+            booking_id: bookingId,
+            kind: "deposit",
+            method: "mpesa_manual",
+            amount_minor: input.deposit_minor,
+            reference: input.external_ref,
+            proof: input.external_ref,
+            notes: "External booking deposit",
+            idempotency_key: null,
+            created_by: null,
+            created_at: now,
+          })
+          .execute();
+      }
+    });
     await db
       .updateTable("booking_channels")
       .set({ last_used_at: now, updated_at: now })
@@ -453,12 +498,54 @@ export function registerBookingApiRoutes(app: Hono<AppEnv>, db: Db) {
       return context.json({ error: "booking_completed" }, 409);
     }
     if (booking.status !== "cancelled") {
-      await db
-        .updateTable("bookings")
-        .set({ status: "cancelled", updated_at: new Date().toISOString() })
-        .where("id", "=", booking.id)
-        .where("tenant_id", "=", channel.tenant_id)
-        .execute();
+      const settings = await getVenueSettings(
+        db,
+        channel.tenant_id,
+        channel.venue_id,
+      );
+      const full = await loadBooking(db, channel.tenant_id, booking.id);
+      const penalty = Math.min(
+        full?.paid_minor ?? 0,
+        Math.round(
+          (settings.booking_min_deposit_minor *
+            settings.booking_cancellation_percent) /
+            100,
+        ),
+      );
+      const now = new Date().toISOString();
+      await db.transaction().execute(async (trx) => {
+        await trx
+          .updateTable("bookings")
+          .set({
+            status: "cancelled",
+            cancellation_penalty_minor: penalty,
+            cancellation_reason: "Cancelled through booking channel.",
+            updated_at: now,
+          })
+          .where("id", "=", booking.id)
+          .where("tenant_id", "=", channel.tenant_id)
+          .execute();
+        if (penalty > 0) {
+          await trx
+            .insertInto("booking_payments")
+            .values({
+              id: newId(),
+              tenant_id: channel.tenant_id,
+              venue_id: channel.venue_id,
+              booking_id: booking.id,
+              kind: "penalty",
+              method: "mpesa_manual",
+              amount_minor: penalty,
+              reference: null,
+              proof: null,
+              notes: "Cancelled through booking channel.",
+              idempotency_key: null,
+              created_by: null,
+              created_at: now,
+            })
+            .execute();
+        }
+      });
     }
     await db
       .updateTable("booking_channels")

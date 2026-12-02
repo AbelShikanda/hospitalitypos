@@ -26,6 +26,11 @@ export interface VenueSettingsTable {
   update_auto: number;
   update_window_start: string;
   update_window_end: string;
+  reservation_min_deposit_minor: number;
+  reservation_cancellation_percent: number;
+  booking_min_deposit_minor: number;
+  booking_cancellation_percent: number;
+  check_in_minimum_percent: number;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -481,6 +486,12 @@ export interface BookingsTable {
   status: string;
   rate_minor: number;
   deposit_minor: number;
+  deposit_method: string | null;
+  deposit_reference: string | null;
+  cancellation_penalty_minor: number;
+  cancellation_reason: string | null;
+  check_in_exception: string | null;
+  check_out_exception: string | null;
   notes: string | null;
   source: string;
   created_by: string | null;
@@ -507,9 +518,11 @@ export interface BookingPaymentsTable {
   tenant_id: string;
   venue_id: string;
   booking_id: string;
+  kind: string;
   method: string;
   amount_minor: number;
   reference: string | null;
+  proof: string | null;
   notes: string | null;
   idempotency_key: string | null;
   created_by: string | null;
@@ -560,10 +573,33 @@ export interface ReservationsTable {
   reservation_date: string;
   reservation_time: string;
   status: string;
+  deposit_minor: number;
+  deposit_method: string | null;
+  deposit_reference: string | null;
+  deposit_notes: string | null;
+  deposit_status: string;
+  cancellation_penalty_minor: number;
+  cancellation_reason: string | null;
   notes: string | null;
   created_by: string | null;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+export interface ReservationPaymentsTable {
+  id: string;
+  tenant_id: string;
+  venue_id: string;
+  reservation_id: string;
+  kind: string;
+  method: string;
+  amount_minor: number;
+  reference: string | null;
+  proof: string | null;
+  notes: string | null;
+  idempotency_key: string | null;
+  created_by: string | null;
+  created_at: Timestamp;
 }
 
 export interface Database {
@@ -613,4 +649,5 @@ export interface Database {
   notifications: NotificationsTable;
   audit_events: AuditEventsTable;
   reservations: ReservationsTable;
+  reservation_payments: ReservationPaymentsTable;
 }

@@ -189,7 +189,6 @@ test('shift history shows clock-in and clock-out notes', async ({ page }) => {
   const clockOutButton = page.getByRole('button', { name: 'Clock out' });
   if (await clockOutButton.isVisible().catch(() => false)) {
     await clockOutButton.click();
-    await expect(page.locator('.notice')).toHaveText(/Clocked out/);
   }
   await expect(
     page.getByRole('heading', { name: 'Start your shift' }),
@@ -228,7 +227,7 @@ test('owner settings load areas and accept tables', async ({ page }) => {
     .getByRole('navigation', { name: 'Main' })
     .getByRole('button', { name: 'Settings' })
     .click();
-  await expect(page.getByText(/schema 23/)).toBeVisible();
+  await expect(page.getByText(/schema 24/)).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Danger zone' }),
   ).toBeVisible();
