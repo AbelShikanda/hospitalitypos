@@ -497,9 +497,7 @@ const payments: Migration = {
         column.notNull(),
       )
       .addColumn("provider_ref", "varchar(128)")
-      .addColumn("details", "text", (column) =>
-        column.notNull().defaultTo("{}"),
-      )
+      .addColumn("details", "text", (column) => column.notNull())
       .addColumn("created_by", "char(26)")
       .addColumn("created_at", "timestamp", (column) => column.notNull())
       .addColumn("updated_at", "timestamp", (column) => column.notNull())
