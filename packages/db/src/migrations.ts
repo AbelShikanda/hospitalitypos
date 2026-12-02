@@ -2,6 +2,24 @@
 import { type Kysely, type Migration, type MigrationProvider } from "kysely";
 import { ulid } from "ulid";
 
+async function createIndex(
+  db: Kysely<any>,
+  name: string,
+  table: string,
+  columns: string[],
+  unique = false,
+) {
+  let builder = db.schema.createIndex(name).on(table).columns(columns);
+  if (unique) builder = builder.unique();
+  try {
+    await builder.execute();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/already exists|Duplicate key name/i.test(message)) return;
+    throw error;
+  }
+}
+
 const initial: Migration = {
   async up(db: Kysely<any>) {
     await db.schema
@@ -65,13 +83,12 @@ const sessions: Migration = {
       .addColumn("revoked_at", "timestamp")
       .execute();
 
-    await db.schema
-      .createIndex("sessions_token_hash_idx")
-      .ifNotExists()
-      .on("sessions")
-      .column("token_hash")
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "sessions_token_hash_idx",
+      "sessions",
+      ["token_hash"], true,
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -267,63 +284,60 @@ const menuFloorOrders: Migration = {
       .addColumn("created_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("menu_items_tenant_category_idx")
-      .ifNotExists()
-      .on("menu_items")
-      .columns(["tenant_id", "category_id"])
-      .execute();
-    await db.schema
-      .createIndex("modifiers_tenant_group_idx")
-      .ifNotExists()
-      .on("modifiers")
-      .columns(["tenant_id", "group_id"])
-      .execute();
-    await db.schema
-      .createIndex("menu_item_modifier_groups_uidx")
-      .ifNotExists()
-      .on("menu_item_modifier_groups")
-      .columns(["tenant_id", "item_id", "group_id"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("venue_prices_uidx")
-      .ifNotExists()
-      .on("venue_prices")
-      .columns(["tenant_id", "venue_id", "item_id"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("areas_tenant_venue_idx")
-      .ifNotExists()
-      .on("areas")
-      .columns(["tenant_id", "venue_id"])
-      .execute();
-    await db.schema
-      .createIndex("dining_tables_uidx")
-      .ifNotExists()
-      .on("dining_tables")
-      .columns(["tenant_id", "venue_id", "name"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("orders_tenant_venue_status_idx")
-      .ifNotExists()
-      .on("orders")
-      .columns(["tenant_id", "venue_id", "status"])
-      .execute();
-    await db.schema
-      .createIndex("order_items_tenant_order_idx")
-      .ifNotExists()
-      .on("order_items")
-      .columns(["tenant_id", "order_id"])
-      .execute();
-    await db.schema
-      .createIndex("order_events_tenant_order_idx")
-      .ifNotExists()
-      .on("order_events")
-      .columns(["tenant_id", "order_id"])
-      .execute();
+    await createIndex(
+      db,
+      "menu_items_tenant_category_idx",
+      "menu_items",
+      ["tenant_id", "category_id"],
+    );
+    await createIndex(
+      db,
+      "modifiers_tenant_group_idx",
+      "modifiers",
+      ["tenant_id", "group_id"],
+    );
+    await createIndex(
+      db,
+      "menu_item_modifier_groups_uidx",
+      "menu_item_modifier_groups",
+      ["tenant_id", "item_id", "group_id"], true,
+    );
+    await createIndex(
+      db,
+      "venue_prices_uidx",
+      "venue_prices",
+      ["tenant_id", "venue_id", "item_id"], true,
+    );
+    await createIndex(
+      db,
+      "areas_tenant_venue_idx",
+      "areas",
+      ["tenant_id", "venue_id"],
+    );
+    await createIndex(
+      db,
+      "dining_tables_uidx",
+      "dining_tables",
+      ["tenant_id", "venue_id", "name"], true,
+    );
+    await createIndex(
+      db,
+      "orders_tenant_venue_status_idx",
+      "orders",
+      ["tenant_id", "venue_id", "status"],
+    );
+    await createIndex(
+      db,
+      "order_items_tenant_order_idx",
+      "order_items",
+      ["tenant_id", "order_id"],
+    );
+    await createIndex(
+      db,
+      "order_events_tenant_order_idx",
+      "order_events",
+      ["tenant_id", "order_id"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -349,13 +363,12 @@ const orderIdempotency: Migration = {
       .addColumn("idempotency_key", "varchar(128)")
       .execute();
 
-    await db.schema
-      .createIndex("orders_tenant_idempotency_uidx")
-      .ifNotExists()
-      .on("orders")
-      .columns(["tenant_id", "idempotency_key"])
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "orders_tenant_idempotency_uidx",
+      "orders",
+      ["tenant_id", "idempotency_key"], true,
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -377,13 +390,12 @@ const orderEventIdempotency: Migration = {
       .addColumn("idempotency_key", "varchar(128)")
       .execute();
 
-    await db.schema
-      .createIndex("order_events_tenant_idempotency_uidx")
-      .ifNotExists()
-      .on("order_events")
-      .columns(["tenant_id", "idempotency_key"])
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "order_events_tenant_idempotency_uidx",
+      "order_events",
+      ["tenant_id", "idempotency_key"], true,
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -444,20 +456,19 @@ const printJobs: Migration = {
       .addColumn("updated_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("print_jobs_tenant_idempotency_uidx")
-      .ifNotExists()
-      .on("print_jobs")
-      .columns(["tenant_id", "idempotency_key"])
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "print_jobs_tenant_idempotency_uidx",
+      "print_jobs",
+      ["tenant_id", "idempotency_key"], true,
+    );
 
-    await db.schema
-      .createIndex("print_jobs_tenant_status_idx")
-      .ifNotExists()
-      .on("print_jobs")
-      .columns(["tenant_id", "venue_id", "status"])
-      .execute();
+    await createIndex(
+      db,
+      "print_jobs_tenant_status_idx",
+      "print_jobs",
+      ["tenant_id", "venue_id", "status"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -508,27 +519,26 @@ const payments: Migration = {
       .addColumn("created_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("payments_tenant_idempotency_uidx")
-      .ifNotExists()
-      .on("payments")
-      .columns(["tenant_id", "idempotency_key"])
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "payments_tenant_idempotency_uidx",
+      "payments",
+      ["tenant_id", "idempotency_key"], true,
+    );
 
-    await db.schema
-      .createIndex("payments_tenant_order_idx")
-      .ifNotExists()
-      .on("payments")
-      .columns(["tenant_id", "order_id"])
-      .execute();
+    await createIndex(
+      db,
+      "payments_tenant_order_idx",
+      "payments",
+      ["tenant_id", "order_id"],
+    );
 
-    await db.schema
-      .createIndex("payment_events_tenant_payment_idx")
-      .ifNotExists()
-      .on("payment_events")
-      .columns(["tenant_id", "payment_id"])
-      .execute();
+    await createIndex(
+      db,
+      "payment_events_tenant_payment_idx",
+      "payment_events",
+      ["tenant_id", "payment_id"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -551,13 +561,12 @@ const paymentCredentials: Migration = {
       .addColumn("updated_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("payment_credentials_uidx")
-      .ifNotExists()
-      .on("payment_credentials")
-      .columns(["tenant_id", "provider", "environment"])
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "payment_credentials_uidx",
+      "payment_credentials",
+      ["tenant_id", "provider", "environment"], true,
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -590,12 +599,12 @@ const stations: Migration = {
       .addColumn("station_id", "char(26)")
       .execute();
 
-    await db.schema
-      .createIndex("stations_tenant_venue_idx")
-      .ifNotExists()
-      .on("stations")
-      .columns(["tenant_id", "venue_id"])
-      .execute();
+    await createIndex(
+      db,
+      "stations_tenant_venue_idx",
+      "stations",
+      ["tenant_id", "venue_id"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -639,12 +648,12 @@ const shiftsAndDiscounts: Migration = {
 
     await db.schema.alterTable("orders").addColumn("discount_reason", "text").execute();
 
-    await db.schema
-      .createIndex("shifts_tenant_venue_status_idx")
-      .ifNotExists()
-      .on("shifts")
-      .columns(["tenant_id", "venue_id", "status"])
-      .execute();
+    await createIndex(
+      db,
+      "shifts_tenant_venue_status_idx",
+      "shifts",
+      ["tenant_id", "venue_id", "status"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -720,32 +729,30 @@ const inventory: Migration = {
       .addColumn("created_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("stock_items_tenant_venue_idx")
-      .ifNotExists()
-      .on("stock_items")
-      .columns(["tenant_id", "venue_id"])
-      .execute();
-    await db.schema
-      .createIndex("recipes_tenant_item_uidx")
-      .ifNotExists()
-      .on("recipes")
-      .columns(["tenant_id", "menu_item_id", "stock_item_id"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("stock_movements_reference_uidx")
-      .ifNotExists()
-      .on("stock_movements")
-      .columns(["tenant_id", "reference_id", "stock_item_id", "type"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("suppliers_tenant_venue_idx")
-      .ifNotExists()
-      .on("suppliers")
-      .columns(["tenant_id", "venue_id"])
-      .execute();
+    await createIndex(
+      db,
+      "stock_items_tenant_venue_idx",
+      "stock_items",
+      ["tenant_id", "venue_id"],
+    );
+    await createIndex(
+      db,
+      "recipes_tenant_item_uidx",
+      "recipes",
+      ["tenant_id", "menu_item_id", "stock_item_id"], true,
+    );
+    await createIndex(
+      db,
+      "stock_movements_reference_uidx",
+      "stock_movements",
+      ["tenant_id", "reference_id", "stock_item_id", "type"], true,
+    );
+    await createIndex(
+      db,
+      "suppliers_tenant_venue_idx",
+      "suppliers",
+      ["tenant_id", "venue_id"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -883,52 +890,48 @@ const cloudSync: Migration = {
       .addColumn("created_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("outbox_events_tenant_synced_idx")
-      .ifNotExists()
-      .on("outbox_events")
-      .columns(["tenant_id", "synced_at", "created_at"])
-      .execute();
-    await db.schema
-      .createIndex("outbox_events_idempotency_uidx")
-      .ifNotExists()
-      .on("outbox_events")
-      .columns(["tenant_id", "idempotency_key"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("inbox_messages_idempotency_uidx")
-      .ifNotExists()
-      .on("inbox_messages")
-      .columns(["tenant_id", "idempotency_key"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("sync_cursors_uidx")
-      .ifNotExists()
-      .on("sync_cursors")
-      .columns(["tenant_id", "venue_id"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("heartbeats_tenant_venue_idx")
-      .ifNotExists()
-      .on("heartbeats")
-      .columns(["tenant_id", "venue_id"])
-      .execute();
-    await db.schema
-      .createIndex("cloud_jobs_status_idx")
-      .ifNotExists()
-      .on("cloud_jobs")
-      .columns(["status", "run_at"])
-      .execute();
-    await db.schema
-      .createIndex("api_tokens_hash_uidx")
-      .ifNotExists()
-      .on("api_tokens")
-      .columns(["token_hash"])
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "outbox_events_tenant_synced_idx",
+      "outbox_events",
+      ["tenant_id", "synced_at", "created_at"],
+    );
+    await createIndex(
+      db,
+      "outbox_events_idempotency_uidx",
+      "outbox_events",
+      ["tenant_id", "idempotency_key"], true,
+    );
+    await createIndex(
+      db,
+      "inbox_messages_idempotency_uidx",
+      "inbox_messages",
+      ["tenant_id", "idempotency_key"], true,
+    );
+    await createIndex(
+      db,
+      "sync_cursors_uidx",
+      "sync_cursors",
+      ["tenant_id", "venue_id"], true,
+    );
+    await createIndex(
+      db,
+      "heartbeats_tenant_venue_idx",
+      "heartbeats",
+      ["tenant_id", "venue_id"],
+    );
+    await createIndex(
+      db,
+      "cloud_jobs_status_idx",
+      "cloud_jobs",
+      ["status", "run_at"],
+    );
+    await createIndex(
+      db,
+      "api_tokens_hash_uidx",
+      "api_tokens",
+      ["token_hash"], true,
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -975,19 +978,18 @@ const venueSettingsAndFeedback: Migration = {
       .addColumn("updated_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("venue_settings_uidx")
-      .ifNotExists()
-      .on("venue_settings")
-      .columns(["tenant_id", "venue_id"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("feedback_tenant_venue_idx")
-      .ifNotExists()
-      .on("feedback")
-      .columns(["tenant_id", "venue_id", "created_at"])
-      .execute();
+    await createIndex(
+      db,
+      "venue_settings_uidx",
+      "venue_settings",
+      ["tenant_id", "venue_id"], true,
+    );
+    await createIndex(
+      db,
+      "feedback_tenant_venue_idx",
+      "feedback",
+      ["tenant_id", "venue_id", "created_at"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -1055,12 +1057,12 @@ const systemEvents: Migration = {
       .addColumn("created_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("system_events_tenant_created_idx")
-      .ifNotExists()
-      .on("system_events")
-      .columns(["tenant_id", "created_at"])
-      .execute();
+    await createIndex(
+      db,
+      "system_events_tenant_created_idx",
+      "system_events",
+      ["tenant_id", "created_at"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -1177,31 +1179,30 @@ const roomsAndBookings: Migration = {
       .addColumn("booking_id", "char(26)")
       .execute();
 
-    await db.schema
-      .createIndex("rooms_tenant_venue_number_uidx")
-      .ifNotExists()
-      .on("rooms")
-      .columns(["tenant_id", "venue_id", "number"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("bookings_tenant_venue_status_idx")
-      .ifNotExists()
-      .on("bookings")
-      .columns(["tenant_id", "venue_id", "status"])
-      .execute();
-    await db.schema
-      .createIndex("bookings_tenant_room_dates_idx")
-      .ifNotExists()
-      .on("bookings")
-      .columns(["tenant_id", "room_id", "check_in_date", "check_out_date"])
-      .execute();
-    await db.schema
-      .createIndex("booking_payments_tenant_booking_idx")
-      .ifNotExists()
-      .on("booking_payments")
-      .columns(["tenant_id", "booking_id"])
-      .execute();
+    await createIndex(
+      db,
+      "rooms_tenant_venue_number_uidx",
+      "rooms",
+      ["tenant_id", "venue_id", "number"], true,
+    );
+    await createIndex(
+      db,
+      "bookings_tenant_venue_status_idx",
+      "bookings",
+      ["tenant_id", "venue_id", "status"],
+    );
+    await createIndex(
+      db,
+      "bookings_tenant_room_dates_idx",
+      "bookings",
+      ["tenant_id", "room_id", "check_in_date", "check_out_date"],
+    );
+    await createIndex(
+      db,
+      "booking_payments_tenant_booking_idx",
+      "booking_payments",
+      ["tenant_id", "booking_id"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -1240,26 +1241,24 @@ const bookingChannels: Migration = {
       .addColumn("external_ref", "varchar(120)")
       .execute();
 
-    await db.schema
-      .createIndex("booking_channels_token_hash_uidx")
-      .ifNotExists()
-      .on("booking_channels")
-      .columns(["token_hash"])
-      .unique()
-      .execute();
-    await db.schema
-      .createIndex("booking_channels_tenant_venue_idx")
-      .ifNotExists()
-      .on("booking_channels")
-      .columns(["tenant_id", "venue_id"])
-      .execute();
-    await db.schema
-      .createIndex("bookings_tenant_channel_external_uidx")
-      .ifNotExists()
-      .on("bookings")
-      .columns(["tenant_id", "channel_id", "external_ref"])
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "booking_channels_token_hash_uidx",
+      "booking_channels",
+      ["token_hash"], true,
+    );
+    await createIndex(
+      db,
+      "booking_channels_tenant_venue_idx",
+      "booking_channels",
+      ["tenant_id", "venue_id"],
+    );
+    await createIndex(
+      db,
+      "bookings_tenant_channel_external_uidx",
+      "bookings",
+      ["tenant_id", "channel_id", "external_ref"], true,
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -1344,24 +1343,23 @@ const roomOperationsAndNotifications: Migration = {
       .alterTable("booking_payments")
       .addColumn("idempotency_key", "varchar(128)")
       .execute();
-    await db.schema
-      .createIndex("booking_payments_tenant_idempotency_uidx")
-      .ifNotExists()
-      .on("booking_payments")
-      .columns(["tenant_id", "idempotency_key"])
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "booking_payments_tenant_idempotency_uidx",
+      "booking_payments",
+      ["tenant_id", "idempotency_key"], true,
+    );
 
     await db.schema
       .alterTable("orders")
       .addColumn("delivery_status", "varchar(30)")
       .execute();
-    await db.schema
-      .createIndex("orders_tenant_booking_idx")
-      .ifNotExists()
-      .on("orders")
-      .columns(["tenant_id", "booking_id"])
-      .execute();
+    await createIndex(
+      db,
+      "orders_tenant_booking_idx",
+      "orders",
+      ["tenant_id", "booking_id"],
+    );
 
     await db.schema
       .createTable("notifications")
@@ -1380,18 +1378,18 @@ const roomOperationsAndNotifications: Migration = {
       .addColumn("created_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("notifications_tenant_user_created_idx")
-      .ifNotExists()
-      .on("notifications")
-      .columns(["tenant_id", "user_id", "created_at"])
-      .execute();
-    await db.schema
-      .createIndex("notifications_tenant_user_read_idx")
-      .ifNotExists()
-      .on("notifications")
-      .columns(["tenant_id", "user_id", "read_at"])
-      .execute();
+    await createIndex(
+      db,
+      "notifications_tenant_user_created_idx",
+      "notifications",
+      ["tenant_id", "user_id", "created_at"],
+    );
+    await createIndex(
+      db,
+      "notifications_tenant_user_read_idx",
+      "notifications",
+      ["tenant_id", "user_id", "read_at"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -1433,18 +1431,18 @@ const auditsAndReservations: Migration = {
       .addColumn("created_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("audit_events_tenant_created_idx")
-      .ifNotExists()
-      .on("audit_events")
-      .columns(["tenant_id", "created_at"])
-      .execute();
-    await db.schema
-      .createIndex("audit_events_tenant_venue_created_idx")
-      .ifNotExists()
-      .on("audit_events")
-      .columns(["tenant_id", "venue_id", "created_at"])
-      .execute();
+    await createIndex(
+      db,
+      "audit_events_tenant_created_idx",
+      "audit_events",
+      ["tenant_id", "created_at"],
+    );
+    await createIndex(
+      db,
+      "audit_events_tenant_venue_created_idx",
+      "audit_events",
+      ["tenant_id", "venue_id", "created_at"],
+    );
 
     await db.schema
       .createTable("reservations")
@@ -1466,18 +1464,18 @@ const auditsAndReservations: Migration = {
       .addColumn("updated_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("reservations_tenant_venue_date_idx")
-      .ifNotExists()
-      .on("reservations")
-      .columns(["tenant_id", "venue_id", "reservation_date", "reservation_time"])
-      .execute();
-    await db.schema
-      .createIndex("reservations_tenant_table_date_idx")
-      .ifNotExists()
-      .on("reservations")
-      .columns(["tenant_id", "table_id", "reservation_date"])
-      .execute();
+    await createIndex(
+      db,
+      "reservations_tenant_venue_date_idx",
+      "reservations",
+      ["tenant_id", "venue_id", "reservation_date", "reservation_time"],
+    );
+    await createIndex(
+      db,
+      "reservations_tenant_table_date_idx",
+      "reservations",
+      ["tenant_id", "table_id", "reservation_date"],
+    );
   },
 
   async down(db: Kysely<any>) {
@@ -1610,19 +1608,18 @@ const depositsAndWorkflowLocking: Migration = {
       .addColumn("created_at", "timestamp", (column) => column.notNull())
       .execute();
 
-    await db.schema
-      .createIndex("reservation_payments_tenant_reservation_idx")
-      .ifNotExists()
-      .on("reservation_payments")
-      .columns(["tenant_id", "reservation_id", "created_at"])
-      .execute();
-    await db.schema
-      .createIndex("reservation_payments_tenant_idempotency_uidx")
-      .ifNotExists()
-      .on("reservation_payments")
-      .columns(["tenant_id", "idempotency_key"])
-      .unique()
-      .execute();
+    await createIndex(
+      db,
+      "reservation_payments_tenant_reservation_idx",
+      "reservation_payments",
+      ["tenant_id", "reservation_id", "created_at"],
+    );
+    await createIndex(
+      db,
+      "reservation_payments_tenant_idempotency_uidx",
+      "reservation_payments",
+      ["tenant_id", "idempotency_key"], true,
+    );
 
     const deposited = await db
       .selectFrom("booking_payments")
