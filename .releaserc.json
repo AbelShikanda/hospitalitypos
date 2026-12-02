@@ -29,7 +29,7 @@
       {
         "assets": [
           {
-            "path": "release/${nextRelease.gitTag}/*"
+            "path": "release/v*/*"
           }
         ]
       }
