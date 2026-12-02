@@ -468,7 +468,7 @@ export async function hostedFetch(
     return jsonResponse({
       app: "hosted-demo",
       edge: "hosted-demo",
-      schema: 23,
+      schema: 24,
       build: now(),
     });
   }

@@ -30,7 +30,7 @@ function versionFile(): Plugin {
         type: "asset",
         fileName: "version.json",
         source: JSON.stringify(
-          { app: appVersion, edge: null, schema: 23, build: buildTime },
+          { app: appVersion, edge: null, schema: 24, build: buildTime },
           null,
           2,
         ),
