@@ -538,6 +538,7 @@ export const createTableSchema = z.object({
 export const createOrderItemSchema = z.object({
   item_id: ulid,
   quantity: z.number().int().min(1).max(99).default(1),
+  seat: z.number().int().min(1).max(50).optional(),
   notes: z.string().max(500).optional(),
   modifier_ids: z.array(ulid).max(20).optional(),
 });
@@ -837,6 +838,7 @@ export const orderItemSchema = z.object({
   tax_rate: z.number().int().nonnegative(),
   course: courseSchema,
   station_id: ulid.nullable().optional(),
+  seat: z.number().int().positive().nullable().optional(),
   line_total_minor: z.number().int().nonnegative(),
   notes: z.string().nullable(),
   status: z.string(),

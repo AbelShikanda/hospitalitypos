@@ -198,6 +198,7 @@ export interface OrderItemsTable {
   tax_rate: number;
   course: string;
   station_id: string | null;
+  seat: number | null;
   line_total_minor: number;
   notes: string | null;
   status: string;

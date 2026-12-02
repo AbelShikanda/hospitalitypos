@@ -6,6 +6,7 @@ import {
   newId,
   outstandingMinor,
   splitBill,
+  splitBillByGroups,
   toMinor,
 } from "@hpos/domain";
 import "@hpos/ui/styles/tokens.css";
@@ -320,6 +321,7 @@ type Order = {
     quantity: number;
     tax_rate: number;
     course: "starter" | "main" | "dessert" | "drink" | "other";
+    seat: number | null;
     line_total_minor: number;
     notes: string | null;
     status: string;
@@ -333,6 +335,7 @@ type CartLine = {
   quantity: number;
   modifiers: Modifier[];
   note: string;
+  seat: number | null;
 };
 
 type VenueSettings = {
@@ -1643,6 +1646,7 @@ function OrderBuilder({
         quantity: line.quantity,
         tax_rate: line.item.tax_rate,
         course: line.item.course,
+        seat: line.seat,
         line_total_minor: (line.item.price_minor + delta) * line.quantity,
         notes: line.note.trim() || null,
         status: fired ? "sent" : "pending",
@@ -1747,11 +1751,25 @@ function OrderBuilder({
     }
   }
 
-  function addLine(item: MenuItem, modifiers: Modifier[], note = "") {
-    const key = `${item.id}:${modifiers
+  function lineKey(
+    item: MenuItem,
+    modifiers: Modifier[],
+    note: string,
+    seat: number | null,
+  ) {
+    return `${item.id}:${modifiers
       .map((modifier) => modifier.id)
       .sort()
-      .join(",")}:${note}`;
+      .join(",")}:${note}:${seat ?? ""}`;
+  }
+
+  function addLine(
+    item: MenuItem,
+    modifiers: Modifier[],
+    note = "",
+    seat: number | null = null,
+  ) {
+    const key = lineKey(item, modifiers, note, seat);
 
     setCart((current) => {
       const existing = current.find((line) => line.key === key);
@@ -1760,7 +1778,7 @@ function OrderBuilder({
           line.key === key ? { ...line, quantity: line.quantity + 1 } : line,
         );
       }
-      return [...current, { key, item, quantity: 1, modifiers, note }];
+      return [...current, { key, item, quantity: 1, modifiers, note, seat }];
     });
   }
 
@@ -1771,14 +1789,34 @@ function OrderBuilder({
           ? {
               ...line,
               note,
-              key: `${line.item.id}:${line.modifiers
-                .map((modifier) => modifier.id)
-                .sort()
-                .join(",")}:${note}`,
+              key: lineKey(line.item, line.modifiers, note, line.seat),
             }
           : line,
       ),
     );
+  }
+
+  function updateLineSeat(key: string, seat: number | null) {
+    setCart((current) => {
+      const line = current.find((entry) => entry.key === key);
+      if (!line) return current;
+      const nextKey = lineKey(line.item, line.modifiers, line.note, seat);
+      const duplicate = current.find(
+        (entry) => entry.key === nextKey && entry.key !== key,
+      );
+      if (duplicate) {
+        return current
+          .filter((entry) => entry.key !== key)
+          .map((entry) =>
+            entry.key === nextKey
+              ? { ...entry, quantity: entry.quantity + line.quantity }
+              : entry,
+          );
+      }
+      return current.map((entry) =>
+        entry.key === key ? { ...entry, seat, key: nextKey } : entry,
+      );
+    });
   }
 
   function chooseItem(item: MenuItem) {
@@ -1812,6 +1850,7 @@ function OrderBuilder({
         item_id: line.item.id,
         quantity: line.quantity,
         modifier_ids: line.modifiers.map((modifier) => modifier.id),
+        ...(line.seat ? { seat: line.seat } : {}),
         ...(line.note.trim() ? { notes: line.note.trim() } : {}),
       }));
       const common = {
@@ -2034,7 +2073,10 @@ function OrderBuilder({
                       <strong>
                         {item.quantity}× {item.name}
                       </strong>
-                      <small>{COURSE_LABELS[item.course]}</small>
+                      <small>
+                        {COURSE_LABELS[item.course]}
+                        {item.seat ? ` · Seat ${item.seat}` : ""}
+                      </small>
                       {item.modifiers.length ? (
                         <small>
                           {item.modifiers
@@ -2094,6 +2136,26 @@ function OrderBuilder({
                         +
                       </button>
                     </div>
+                    <select
+                      className="line-seat"
+                      aria-label={`Seat for ${line.item.name}`}
+                      value={line.seat ?? ""}
+                      onChange={(event) =>
+                        updateLineSeat(
+                          line.key,
+                          event.target.value
+                            ? Number(event.target.value)
+                            : null,
+                        )
+                      }
+                    >
+                      <option value="">No seat</option>
+                      {Array.from({ length: table.seats }, (_, index) => (
+                        <option key={index + 1} value={index + 1}>
+                          Seat {index + 1}
+                        </option>
+                      ))}
+                    </select>
                     <input
                       className="line-note"
                       value={line.note}
@@ -3325,6 +3387,9 @@ function BillView({
   const [discountPercent, setDiscountPercent] = useState(0);
   const [tipMajor, setTipMajor] = useState("0");
   const [splitCount, setSplitCount] = useState(1);
+  const [splitMode, setSplitMode] = useState<"even" | "seat" | "item">(
+    "even",
+  );
   const [voidReason, setVoidReason] = useState("");
   const [discountReason, setDiscountReason] = useState("");
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -3632,7 +3697,51 @@ function BillView({
     void flushOutbox();
   }
 
-  const splits = bill ? splitBill(bill.payableMinor, Math.max(1, splitCount)) : [];
+  const splitRows = useMemo(() => {
+    if (!order || !bill) return [];
+    if (splitMode === "even") {
+      return splitBill(bill.payableMinor, Math.max(1, splitCount)).map(
+        (amountMinor, index) => ({
+          key: `even-${index}`,
+          label: `Split ${index + 1}`,
+          amountMinor,
+        }),
+      );
+    }
+
+    const lineInput = (item: Order["items"][number]) => ({
+      id: item.id,
+      totalMinor: item.line_total_minor,
+      taxRate: item.tax_rate,
+    });
+    const groups =
+      splitMode === "seat"
+        ? [...new Set(order.items.map((item) => item.seat))]
+            .sort((a, b) => (a ?? 0) - (b ?? 0))
+            .map((seat) => ({
+              key: `seat-${seat ?? "none"}`,
+              label: seat ? `Seat ${seat}` : "Unassigned",
+              lines: order.items
+                .filter((item) => item.seat === seat)
+                .map(lineInput),
+            }))
+        : order.items.map((item) => ({
+            key: item.id,
+            label: `${item.quantity}× ${item.name}`,
+            lines: [lineInput(item)],
+          }));
+    const parts = splitBillByGroups(groups, {
+      discountMinor: order.discount_minor,
+      discountPercent,
+      tipMinor: toMinor(Number(tipMajor) || 0),
+    });
+
+    return parts.map((part, index) => ({
+      key: part.key,
+      label: groups[index]?.label ?? part.key,
+      amountMinor: part.payableMinor,
+    }));
+  }, [order, bill, splitMode, splitCount, discountPercent, tipMajor]);
   const canVoid = role === "owner" || role === "manager";
 
   return (
@@ -3699,17 +3808,36 @@ function BillView({
                 />
               </label>
               <label>
-                <span>Splits</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={splitCount}
+                <span>Split by</span>
+                <select
+                  value={splitMode}
                   onChange={(event) =>
-                    setSplitCount(Math.max(1, Number(event.target.value) || 1))
+                    setSplitMode(
+                      event.target.value as "even" | "seat" | "item",
+                    )
                   }
-                />
+                >
+                  <option value="even">Evenly</option>
+                  <option value="seat">Seat</option>
+                  <option value="item">Item</option>
+                </select>
               </label>
+              {splitMode === "even" ? (
+                <label>
+                  <span>Splits</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={splitCount}
+                    onChange={(event) =>
+                      setSplitCount(
+                        Math.max(1, Number(event.target.value) || 1),
+                      )
+                    }
+                  />
+                </label>
+              ) : null}
             </div>
             {canVoid ? (
               <div className="void-controls">
@@ -3751,10 +3879,10 @@ function BillView({
               </div>
             </div>
             <div className="split-list">
-              {splits.map((amount, index) => (
-                <div key={index}>
-                  <span>Split {index + 1}</span>
-                  <strong>{money(amount)}</strong>
+              {splitRows.map((part) => (
+                <div key={part.key}>
+                  <span>{part.label}</span>
+                  <strong>{money(part.amountMinor)}</strong>
                 </div>
               ))}
             </div>

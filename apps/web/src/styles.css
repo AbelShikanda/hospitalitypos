@@ -1490,6 +1490,16 @@
   font-size: 12px;
 }
 
+.line-seat {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
 .tab-action--wide {
   flex-basis: 100%;
 }

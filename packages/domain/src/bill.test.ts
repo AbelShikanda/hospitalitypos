@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { billTotals, splitBill, splitBillByShares } from "./bill.js";
+import {
+  billTotals,
+  splitBill,
+  splitBillByGroups,
+  splitBillByShares,
+} from "./bill.js";
 
 const lines = [
   { id: "a", totalMinor: 116000, taxRate: 16 },
@@ -58,5 +63,36 @@ describe("bill splits", () => {
 
   it("splits by shares", () => {
     expect(splitBillByShares(100, [1, 2, 1])).toEqual([25, 50, 25]);
+  });
+
+  it("splits by item or seat without losing discounts, tax or tips", () => {
+    const split = splitBillByGroups(
+      [
+        { key: "seat-1", lines: [lines[0]!] },
+        { key: "seat-2", lines: [lines[1]!] },
+      ],
+      { discountMinor: 10000, tipMinor: 5000 },
+    );
+    const full = billTotals(lines, { discountMinor: 10000, tipMinor: 5000 });
+
+    expect(split).toHaveLength(2);
+    expect(split[0]).toMatchObject({
+      key: "seat-1",
+      grossMinor: 116000,
+      discountMinor: 6667,
+      tipMinor: 3333,
+    });
+    expect(split[1]).toMatchObject({
+      key: "seat-2",
+      grossMinor: 58000,
+      discountMinor: 3333,
+      tipMinor: 1667,
+    });
+    expect(
+      split.reduce((sum, part) => sum + part.payableMinor, 0),
+    ).toBe(full.payableMinor);
+    expect(
+      split.reduce((sum, part) => sum + part.taxMinor, 0),
+    ).toBe(full.taxMinor);
   });
 });

@@ -192,7 +192,7 @@ all with the internet unplugged.
       exhaustive unit tests.
 - [x] Bill view: subtotal, tax, discount, tip, total.
 - [x] Split by amount with deterministic remainder handling.
-- [ ] Split by item / by seat (split-by-amount and multi-payment capture ship).
+- [x] Split by item / by seat (split-by-amount and multi-payment capture ship).
 - [x] Void/comp with reason + role check + audit entry.
 - [x] Receipt model + 80mm ESC/POS layout (header, items, tax, totals, footer).
 - [x] Edge device bridge: network printer, print queue with retry.

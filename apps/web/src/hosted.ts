@@ -35,6 +35,7 @@ type HostedOrderItem = {
   quantity: number;
   tax_rate: number;
   course: "starter" | "main" | "dessert" | "drink" | "other";
+  seat: number | null;
   line_total_minor: number;
   notes: string | null;
   status: string;
@@ -389,6 +390,7 @@ function buildItems(
   input: Array<{
     item_id: string;
     quantity: number;
+    seat?: number;
     modifier_ids?: string[];
     notes?: string;
   }>,
@@ -416,6 +418,7 @@ function buildItems(
       quantity: Math.max(1, line.quantity),
       tax_rate: menuItem.tax_rate,
       course: menuItem.course,
+      seat: line.seat ?? null,
       line_total_minor: unit * Math.max(1, line.quantity),
       notes: line.notes ?? null,
       status: sent ? "sent" : "pending",
@@ -468,7 +471,7 @@ export async function hostedFetch(
     return jsonResponse({
       app: "hosted-demo",
       edge: "hosted-demo",
-      schema: 24,
+      schema: 25,
       build: now(),
     });
   }

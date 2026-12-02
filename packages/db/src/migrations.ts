@@ -1711,6 +1711,19 @@ const depositsAndWorkflowLocking: Migration = {
   },
 };
 
+const orderItemSeats: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema
+      .alterTable("order_items")
+      .addColumn("seat", "integer")
+      .execute();
+  },
+
+  async down(db: Kysely<any>) {
+    await db.schema.alterTable("order_items").dropColumn("seat").execute();
+  },
+};
+
 const migrations: Record<string, Migration> = {
   "001_initial": initial,
   "002_sessions": sessions,
@@ -1736,6 +1749,7 @@ const migrations: Record<string, Migration> = {
   "022_room_operations_and_notifications": roomOperationsAndNotifications,
   "023_audit_and_reservations": auditsAndReservations,
   "024_deposits_and_workflow_locking": depositsAndWorkflowLocking,
+  "025_order_item_seats": orderItemSeats,
 };
 
 export const migrationProvider: MigrationProvider = {

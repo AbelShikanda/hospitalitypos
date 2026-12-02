@@ -23,6 +23,15 @@ export interface BillTotals {
   payableMinor: number;
 }
 
+export interface BillSplitGroup {
+  key: string;
+  lines: readonly BillLineInput[];
+}
+
+export interface BillSplitTotals extends BillTotals {
+  key: string;
+}
+
 function allocateByWeights(total: number, weights: readonly number[]): number[] {
   const sum = weights.reduce((value, weight) => value + weight, 0);
   if (sum <= 0 || total <= 0) return weights.map(() => 0);
@@ -44,10 +53,10 @@ function allocateByWeights(total: number, weights: readonly number[]): number[] 
   return allocated;
 }
 
-export function billTotals(
+function calculateBill(
   lines: readonly BillLineInput[],
   adjustments: BillAdjustments = {},
-): BillTotals {
+): { totals: BillTotals; lineDiscounts: number[] } {
   const grossMinor = lines.reduce(
     (sum, line) => sum + line.totalMinor,
     0,
@@ -75,14 +84,71 @@ export function billTotals(
   const totalMinor = netMinor + taxMinor;
 
   return {
-    grossMinor,
-    discountMinor,
-    netMinor,
-    taxMinor,
-    totalMinor,
-    tipMinor,
-    payableMinor: totalMinor + tipMinor,
+    totals: {
+      grossMinor,
+      discountMinor,
+      netMinor,
+      taxMinor,
+      totalMinor,
+      tipMinor,
+      payableMinor: totalMinor + tipMinor,
+    },
+    lineDiscounts,
   };
+}
+
+export function billTotals(
+  lines: readonly BillLineInput[],
+  adjustments: BillAdjustments = {},
+): BillTotals {
+  return calculateBill(lines, adjustments).totals;
+}
+
+export function splitBillByGroups(
+  groups: readonly BillSplitGroup[],
+  adjustments: BillAdjustments = {},
+): BillSplitTotals[] {
+  const lines = groups.flatMap((group) => group.lines);
+  const { totals, lineDiscounts } = calculateBill(lines, adjustments);
+  const groupGross = groups.map((group) =>
+    group.lines.reduce((sum, line) => sum + line.totalMinor, 0),
+  );
+  const groupTips = allocateByWeights(totals.tipMinor, groupGross);
+  let lineIndex = 0;
+
+  return groups.map((group, groupIndex) => {
+    let grossMinor = 0;
+    let discountMinor = 0;
+    let netMinor = 0;
+    let taxMinor = 0;
+
+    for (const line of group.lines) {
+      const lineDiscount = lineDiscounts[lineIndex] ?? 0;
+      const parts = extractVAT(
+        line.totalMinor - lineDiscount,
+        line.taxRate ?? 16,
+      );
+      grossMinor += line.totalMinor;
+      discountMinor += lineDiscount;
+      netMinor += parts.net;
+      taxMinor += parts.vat;
+      lineIndex += 1;
+    }
+
+    const totalMinor = netMinor + taxMinor;
+    const tipMinor = groupTips[groupIndex] ?? 0;
+
+    return {
+      key: group.key,
+      grossMinor,
+      discountMinor,
+      netMinor,
+      taxMinor,
+      totalMinor,
+      tipMinor,
+      payableMinor: totalMinor + tipMinor,
+    };
+  });
 }
 
 export function splitBill(payableMinor: number, parts: number): number[] {

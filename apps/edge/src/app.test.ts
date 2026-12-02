@@ -515,6 +515,7 @@ describe("menu, floor and orders", () => {
           {
             item_id: menu.itemId,
             quantity: 2,
+            seat: 2,
             modifier_ids: [menu.modifierId],
           },
         ],
@@ -533,6 +534,7 @@ describe("menu, floor and orders", () => {
       items: Array<{
         unit_price_minor: number;
         quantity: number;
+        seat: number | null;
         line_total_minor: number;
         modifiers: Array<{ name: string; price_delta_minor: number }>;
       }>;
@@ -550,6 +552,7 @@ describe("menu, floor and orders", () => {
       unit_price_minor: 95000,
       quantity: 2,
       course: "main",
+      seat: 2,
       line_total_minor: 230000,
     });
     expect(order.items[0]?.modifiers[0]).toMatchObject({

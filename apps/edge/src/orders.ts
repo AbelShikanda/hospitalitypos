@@ -73,6 +73,7 @@ export async function loadOrder(db: Db, tenantId: string, orderId: string) {
       tax_rate: item.tax_rate,
       course: item.course,
       station_id: item.station_id,
+      seat: item.seat,
       line_total_minor: item.line_total_minor,
       notes: item.notes,
       status: item.status,
@@ -178,6 +179,7 @@ interface PricedLine {
     station_id: string | null;
   };
   quantity: number;
+  seat: number | null;
   notes: string | null;
   unitPriceMinor: number;
   lineTotalMinor: number;
@@ -309,6 +311,7 @@ async function priceOrderLines(
     lines.push({
       item,
       quantity: requested.quantity,
+      seat: requested.seat ?? null,
       notes: requested.notes ?? null,
       unitPriceMinor,
       lineTotalMinor: lineTotalMinor(
@@ -340,6 +343,7 @@ function buildItemRows(
     tax_rate: number;
     course: string;
     station_id: string | null;
+    seat: number | null;
     line_total_minor: number;
     notes: string | null;
     status: string;
@@ -370,6 +374,7 @@ function buildItemRows(
       tax_rate: line.item.tax_rate,
       course: line.item.course,
       station_id: line.item.station_id,
+      seat: line.seat,
       line_total_minor: line.lineTotalMinor,
       notes: line.notes,
       status: "pending",
