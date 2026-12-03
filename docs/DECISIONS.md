@@ -1347,6 +1347,25 @@ blocks the release before any tag is published.
 
 ---
 
+## ADR-048 — MySQL timestamps cross the driver boundary as ISO strings
+
+**Status:** Accepted
+
+**Context:** Application code uses ISO-8601 UTC strings (`2026-12-03T07:15:31.882Z`)
+for all timestamps. MySQL `TIMESTAMP` columns reject that literal format, while
+PostgreSQL and SQLite accept it. The dialect-isolation suite exposed the gap.
+
+**Decision:** The MySQL connection runs with `timezone: "Z"`. A Kysely plugin
+rewrites ISO timestamp parameters to `YYYY-MM-DD HH:MM:SS.mmm` before execution
+and converts MySQL `Date` results back to ISO strings. PostgreSQL and SQLite are
+unchanged.
+
+**Consequences:** Application code keeps one timestamp format across dialects.
+The conversion is confined to `packages/db`, and MySQL integration tests cover
+inserts, login sessions and tenant-scoped reads.
+
+---
+
 ## Open decisions (not yet resolved)
 
 - PDQ vendor/bank (e.g. local acquirer, Pesapal, DPO) and protocol (LAN/SDK/

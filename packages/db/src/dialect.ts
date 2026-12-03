@@ -4,6 +4,7 @@ import BetterSqlite3 from "better-sqlite3";
 import { Kysely, MysqlDialect, PostgresDialect, SqliteDialect } from "kysely";
 import { createPool } from "mysql2";
 import { Pool } from "pg";
+import { MysqlTimestampPlugin } from "./mysql-timestamp.js";
 import type { Database } from "./schema.js";
 
 export type Dialect = "sqlite" | "postgres" | "mysql";
@@ -33,7 +34,13 @@ export function createDb(config: DbConfig): Kysely<Database> {
       });
     case "mysql":
       return new Kysely<Database>({
-        dialect: new MysqlDialect({ pool: createPool(config.url) }),
+        dialect: new MysqlDialect({
+          pool: createPool({
+            uri: config.url,
+            timezone: "Z",
+          }),
+        }),
+        plugins: [new MysqlTimestampPlugin()],
       });
   }
 }

@@ -104,9 +104,11 @@ describe.skipIf(!dialect || !url)(
       const venues = (await response.json()) as Array<{
         id: string;
         tenant_id: string;
+        created_at: string;
       }>;
       expect(venues).toHaveLength(1);
       expect(venues[0]?.tenant_id).toBe(alpha.tenantId);
+      expect(venues[0]?.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
       expect(venues.map((venue) => venue.id)).not.toContain(beta.venueId);
     });
   },
