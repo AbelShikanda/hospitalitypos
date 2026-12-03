@@ -1,3 +1,16 @@
+# [1.1.0](https://github.com/AbelShikanda/hospitalitypos/compare/v1.0.1...v1.1.0) (2026-12-03)
+
+
+### Bug Fixes
+
+* **db:** normalize timestamps for mysql ([20c52b2](https://github.com/AbelShikanda/hospitalitypos/commit/20c52b2ec14bd3340dfa5015f5a86d08ffe410b8))
+
+
+### Features
+
+* **billing:** split bills by seat and item ([daacabe](https://github.com/AbelShikanda/hospitalitypos/commit/daacabee1c98963e013bb65b38f226711200fd29))
+* **desktop:** show LAN URL and QR code on launch ([b21b0f0](https://github.com/AbelShikanda/hospitalitypos/commit/b21b0f0923ff1f8d1b1b90f7a9c062f75fff98e3))
+
 ## [1.0.1](https://github.com/AbelShikanda/hospitalitypos/compare/v1.0.0...v1.0.1) (2026-12-02)
 
 

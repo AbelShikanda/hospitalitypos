@@ -1,6 +1,8 @@
 {
-  "version": "1.0.1",
+  "version": "1.1.0",
   "notes": [
-    "**ci:** attach release assets to GitHub releases (a5b8964)"
+    "**db:** normalize timestamps for mysql (20c52b2)",
+    "**billing:** split bills by seat and item (daacabe)",
+    "**desktop:** show LAN URL and QR code on launch (b21b0f0)"
   ]
 }
