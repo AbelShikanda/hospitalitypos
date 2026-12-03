@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:dialect": "vitest run apps/edge/src/isolation.dialect.test.ts",
     "test:e2e": "playwright test",
+    "test:e2e:hosted": "playwright test -c playwright.hosted.config.ts",
     "splash:generate": "node scripts/generate-splash.mjs",
     "db:migrate": "pnpm --filter @hpos/db migrate",
     "db:seed": "pnpm --filter @hpos/db seed",

@@ -30,9 +30,10 @@ and a staff member can log in.
 - [x] Run the same isolation suite on Postgres **and** MySQL in the CI matrix.
 - [x] PIN login rate limiting (5 failures / 60s per staff, HTTP 429).
 - [ ] CSRF review and full authentication security review.
-- [ ] Docker Compose for edge; Dockerfile for cloud; GitHub Actions CI.
-- [ ] CI matrix: migrations + isolation/sync tests on Postgres **and** MySQL/MariaDB;
+- [x] Docker Compose for edge; Dockerfile for cloud; GitHub Actions CI.
+- [x] CI matrix: migrations + isolation tests on Postgres **and** MySQL/MariaDB;
       edge tests on SQLite.
+- [ ] Run sync tests on Postgres **and** MySQL/MariaDB.
 - [x] Edge serves the built web PWA at `/` with SPA fallback; launcher builds it
       on first run and resolves pnpm from a minimal desktop `PATH`.
 - [x] Seed script: one tenant, one venue, default Admin owner (`1234`) with forced PIN change; no demo menu/floor/staff.
@@ -346,7 +347,7 @@ orders or double charges.
       open bill, edge auto-update window, and rollback on failed health check.
 - [ ] Lifecycle drill: restart and shut down from Settings; verify graceful
       flush, "Server stopped" screen, and recovery after power cycle.
-- [ ] Hosted-mode audit: no edge-only controls exposed; works offline from the
+- [x] Hosted-mode audit: no edge-only controls exposed; works offline from the
       installed icon; Pages subpath + service-worker scope correct.
 
 ---

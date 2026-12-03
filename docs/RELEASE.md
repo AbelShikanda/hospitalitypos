@@ -83,7 +83,7 @@ operator starts it again.
 
 ## Before merging to `main`
 
-- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e && pnpm build`.
+- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e && pnpm test:e2e:hosted && pnpm build`.
 - [ ] Commit message describes the user-visible change with a Conventional
       Commit prefix so semantic-release picks it up.
 - [x] Desktop shortcut installer is included in the release bundle.

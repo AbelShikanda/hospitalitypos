@@ -107,6 +107,7 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm test:e2e
+pnpm test:e2e:hosted
 pnpm db:migrate     # Kysely migrations
 pnpm db:generate    # optional kysely-codegen types
 pnpm license:check  # zero-cost/OSS audit

@@ -65,6 +65,7 @@ pnpm db:seed        # seed tenant/venue/default Admin (forced PIN change)
 pnpm db:seed:samples # add idempotent demo staff/menu/floor/stock/rooms/bookings
 pnpm docker:edge    # build + start the edge image via Docker Compose
 pnpm test:e2e       # Playwright role/settings smoke suite
+pnpm test:e2e:hosted # hosted Pages subpath/offline audit
 pnpm release:build  # hosted zip + edge image tar + checksums
 
 ```
