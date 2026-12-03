@@ -1,3 +1,10 @@
+## [1.1.1](https://github.com/AbelShikanda/hospitalitypos/compare/v1.1.0...v1.1.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **db:** support mysql upserts ([76641f7](https://github.com/AbelShikanda/hospitalitypos/commit/76641f74e265b59c6a5334d39fc6bd540affe015))
+
 # [1.1.0](https://github.com/AbelShikanda/hospitalitypos/compare/v1.0.1...v1.1.0) (2026-12-03)
 
 

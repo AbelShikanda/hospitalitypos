@@ -1,8 +1,6 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "notes": [
-    "**db:** normalize timestamps for mysql (20c52b2)",
-    "**billing:** split bills by seat and item (daacabe)",
-    "**desktop:** show LAN URL and QR code on launch (b21b0f0)"
+    "**db:** support mysql upserts (76641f7)"
   ]
 }
