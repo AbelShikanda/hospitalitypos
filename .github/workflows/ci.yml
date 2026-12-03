@@ -33,7 +33,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
+      - name: Annotate E2E failures
+        if: failure()
+        run: node scripts/e2e-annotations.mjs
       - run: pnpm test:e2e:hosted
+      - name: Annotate hosted E2E failures
+        if: failure()
+        run: node scripts/e2e-annotations.mjs
 
   dialect-matrix:
     runs-on: ubuntu-latest

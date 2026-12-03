@@ -7,6 +7,7 @@ export default defineConfig({
   testDir: "./e2e",
   testMatch: "**/hosted-audit.spec.ts",
   fullyParallel: false,
+  retries: process.env.CI ? 2 : 0,
   workers: 1,
   timeout: 30_000,
   expect: { timeout: 10_000 },

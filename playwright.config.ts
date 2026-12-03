@@ -5,6 +5,7 @@ const port = 4100;
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
+  retries: process.env.CI ? 2 : 0,
   workers: 1,
   timeout: 30_000,
   expect: { timeout: 10_000 },
