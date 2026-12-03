@@ -5,7 +5,7 @@ import {
   createSupplierSchema,
   stockCountSchema,
 } from "@hpos/contracts";
-import type { Db } from "@hpos/db";
+import { getDialect, type Db } from "@hpos/db";
 import { newId } from "@hpos/domain";
 import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
@@ -420,15 +420,23 @@ export function registerStockRoutes(app: Hono<AppEnv>, db: Db) {
         ...parsed.data,
         created_at: new Date().toISOString(),
       };
-      await db
-        .insertInto("recipes")
-        .values(recipe)
-        .onConflict((conflict) =>
-          conflict.columns(["tenant_id", "menu_item_id", "stock_item_id"]).doUpdateSet({
-            quantity: parsed.data.quantity,
-          }),
-        )
-        .execute();
+      if (getDialect(db) === "mysql") {
+        await db
+          .insertInto("recipes")
+          .values(recipe)
+          .onDuplicateKeyUpdate({ quantity: parsed.data.quantity })
+          .execute();
+      } else {
+        await db
+          .insertInto("recipes")
+          .values(recipe)
+          .onConflict((conflict) =>
+            conflict
+              .columns(["tenant_id", "menu_item_id", "stock_item_id"])
+              .doUpdateSet({ quantity: parsed.data.quantity }),
+          )
+          .execute();
+      }
       return context.json(recipe, 201);
     },
   );

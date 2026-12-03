@@ -33,7 +33,7 @@ and a staff member can log in.
 - [x] Docker Compose for edge; Dockerfile for cloud; GitHub Actions CI.
 - [x] CI matrix: migrations + isolation tests on Postgres **and** MySQL/MariaDB;
       edge tests on SQLite.
-- [ ] Run sync tests on Postgres **and** MySQL/MariaDB.
+- [x] Run sync tests on Postgres **and** MySQL/MariaDB.
 - [x] Edge serves the built web PWA at `/` with SPA fallback; launcher builds it
       on first run and resolves pnpm from a minimal desktop `PATH`.
 - [x] Seed script: one tenant, one venue, default Admin owner (`1234`) with forced PIN change; no demo menu/floor/staff.

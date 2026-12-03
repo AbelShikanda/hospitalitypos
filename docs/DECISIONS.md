@@ -1366,6 +1366,25 @@ inserts, login sessions and tenant-scoped reads.
 
 ---
 
+## ADR-049 — Upserts branch on the database dialect
+
+**Status:** Accepted
+
+**Context:** Kysely's `onConflict(...).doNothing()` / `doUpdateSet()` SQL is
+PostgreSQL/SQLite syntax. MySQL rejects it and needs `ON DUPLICATE KEY UPDATE`.
+The sync, recipe and venue-settings upserts must work on all three dialects.
+
+**Decision:** `createDb()` records the dialect for each Kysely instance via
+`getDialect()`. The four edge upsert sites use `onConflict` on SQLite/Postgres
+and `onDuplicateKeyUpdate` on MySQL. MySQL "do nothing" conflicts use a no-op
+self-assignment on `idempotency_key`.
+
+**Consequences:** Upsert behavior stays identical across dialects without a
+query-translation layer. The dialect check is explicit at the call site and is
+covered by the PostgreSQL/MySQL sync and settings integration tests.
+
+---
+
 ## Open decisions (not yet resolved)
 
 - PDQ vendor/bank (e.g. local acquirer, Pesapal, DPO) and protocol (LAN/SDK/

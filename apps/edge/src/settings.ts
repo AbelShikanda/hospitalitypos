@@ -1,5 +1,5 @@
 import { updateVenueSettingsSchema } from "@hpos/contracts";
-import type { Db } from "@hpos/db";
+import { getDialect, type Db } from "@hpos/db";
 import { newId } from "@hpos/domain";
 import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
@@ -121,47 +121,51 @@ export function registerSettingsRoutes(app: Hono<AppEnv>, db: Db) {
           current.check_in_minimum_percent,
       };
       const now = new Date().toISOString();
-      await db
-        .insertInto("venue_settings")
-        .values({
-          id: newId(),
-          tenant_id: auth.tenantId,
-          venue_id: venue.id,
-          stock_enabled: next.stock_enabled ? 1 : 0,
-          tip_enabled: next.tip_enabled ? 1 : 0,
-          tip_threshold_minor: next.tip_threshold_minor,
-          tip_percent: next.tip_percent,
-          update_auto: next.update_auto ? 1 : 0,
-          update_window_start: next.update_window_start,
-          update_window_end: next.update_window_end,
-          reservation_min_deposit_minor: next.reservation_min_deposit_minor,
-          reservation_cancellation_percent:
-            next.reservation_cancellation_percent,
-          booking_min_deposit_minor: next.booking_min_deposit_minor,
-          booking_cancellation_percent: next.booking_cancellation_percent,
-          check_in_minimum_percent: next.check_in_minimum_percent,
-          created_at: now,
-          updated_at: now,
-        })
-        .onConflict((conflict) =>
-          conflict.columns(["tenant_id", "venue_id"]).doUpdateSet({
-            stock_enabled: next.stock_enabled ? 1 : 0,
-            tip_enabled: next.tip_enabled ? 1 : 0,
-            tip_threshold_minor: next.tip_threshold_minor,
-            tip_percent: next.tip_percent,
-            update_auto: next.update_auto ? 1 : 0,
-            update_window_start: next.update_window_start,
-            update_window_end: next.update_window_end,
-            reservation_min_deposit_minor: next.reservation_min_deposit_minor,
-            reservation_cancellation_percent:
-              next.reservation_cancellation_percent,
-            booking_min_deposit_minor: next.booking_min_deposit_minor,
-            booking_cancellation_percent: next.booking_cancellation_percent,
-            check_in_minimum_percent: next.check_in_minimum_percent,
-            updated_at: now,
-          }),
-        )
-        .execute();
+      const settings = {
+        stock_enabled: next.stock_enabled ? 1 : 0,
+        tip_enabled: next.tip_enabled ? 1 : 0,
+        tip_threshold_minor: next.tip_threshold_minor,
+        tip_percent: next.tip_percent,
+        update_auto: next.update_auto ? 1 : 0,
+        update_window_start: next.update_window_start,
+        update_window_end: next.update_window_end,
+        reservation_min_deposit_minor: next.reservation_min_deposit_minor,
+        reservation_cancellation_percent:
+          next.reservation_cancellation_percent,
+        booking_min_deposit_minor: next.booking_min_deposit_minor,
+        booking_cancellation_percent: next.booking_cancellation_percent,
+        check_in_minimum_percent: next.check_in_minimum_percent,
+        updated_at: now,
+      };
+      if (getDialect(db) === "mysql") {
+        await db
+          .insertInto("venue_settings")
+          .values({
+            id: newId(),
+            tenant_id: auth.tenantId,
+            venue_id: venue.id,
+            ...settings,
+            created_at: now,
+          })
+          .onDuplicateKeyUpdate(settings)
+          .execute();
+      } else {
+        await db
+          .insertInto("venue_settings")
+          .values({
+            id: newId(),
+            tenant_id: auth.tenantId,
+            venue_id: venue.id,
+            ...settings,
+            created_at: now,
+          })
+          .onConflict((conflict) =>
+            conflict
+              .columns(["tenant_id", "venue_id"])
+              .doUpdateSet(settings),
+          )
+          .execute();
+      }
 
       return context.json({ venue_id: venue.id, ...next });
     },

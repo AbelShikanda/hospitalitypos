@@ -110,6 +110,28 @@ describe.skipIf(!dialect || !url)(
       expect(venues[0]?.tenant_id).toBe(alpha.tenantId);
       expect(venues[0]?.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
       expect(venues.map((venue) => venue.id)).not.toContain(beta.venueId);
+
+      for (const stockEnabled of [false, true]) {
+        const settings = await app.request("/api/settings", {
+          method: "PATCH",
+          headers: { cookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            venue_id: alpha.venueId,
+            stock_enabled: stockEnabled,
+          }),
+        });
+        expect(settings.status).toBe(200);
+      }
+
+      const saved = await app.request(
+        `/api/settings?venue_id=${encodeURIComponent(alpha.venueId)}`,
+        { headers: { cookie } },
+      );
+      expect(saved.status).toBe(200);
+      await expect(saved.json()).resolves.toMatchObject({
+        venue_id: alpha.venueId,
+        stock_enabled: true,
+      });
     });
   },
 );

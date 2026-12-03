@@ -14,6 +14,20 @@ export interface DbConfig {
   url: string;
 }
 
+const dialects = new WeakMap<Kysely<Database>, Dialect>();
+
+function remember(
+  db: Kysely<Database>,
+  dialect: Dialect,
+): Kysely<Database> {
+  dialects.set(db, dialect);
+  return db;
+}
+
+export function getDialect(db: Kysely<Database>): Dialect {
+  return dialects.get(db) ?? "sqlite";
+}
+
 export function createDb(config: DbConfig): Kysely<Database> {
   switch (config.dialect) {
     case "sqlite": {
@@ -22,25 +36,34 @@ export function createDb(config: DbConfig): Kysely<Database> {
       const database = new BetterSqlite3(file);
       database.pragma("journal_mode = WAL");
       database.pragma("foreign_keys = ON");
-      return new Kysely<Database>({
-        dialect: new SqliteDialect({ database }),
-      });
+      return remember(
+        new Kysely<Database>({
+          dialect: new SqliteDialect({ database }),
+        }),
+        "sqlite",
+      );
     }
     case "postgres":
-      return new Kysely<Database>({
-        dialect: new PostgresDialect({
-          pool: new Pool({ connectionString: config.url }),
-        }),
-      });
-    case "mysql":
-      return new Kysely<Database>({
-        dialect: new MysqlDialect({
-          pool: createPool({
-            uri: config.url,
-            timezone: "Z",
+      return remember(
+        new Kysely<Database>({
+          dialect: new PostgresDialect({
+            pool: new Pool({ connectionString: config.url }),
           }),
         }),
-        plugins: [new MysqlTimestampPlugin()],
-      });
+        "postgres",
+      );
+    case "mysql":
+      return remember(
+        new Kysely<Database>({
+          dialect: new MysqlDialect({
+            pool: createPool({
+              uri: config.url,
+              timezone: "Z",
+            }),
+          }),
+          plugins: [new MysqlTimestampPlugin()],
+        }),
+        "mysql",
+      );
   }
 }

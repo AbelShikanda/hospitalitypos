@@ -104,7 +104,8 @@ pnpm release:build  # hosted zip + edge image tar + checksums
   always uppercase); timestamps in UTC ISO-8601. Never rely on auto-increment.
 - **Portable SQL:** one Kysely interface across SQLite/Postgres/MySQL; no
   `RETURNING`, native enums, partial indexes, `jsonb` operators or dialect-only
-  functions; upserts via `onConflict`; normalize driver return types.
+  functions; PG/SQLite upserts via `onConflict`, MySQL via
+  `onDuplicateKeyUpdate`; normalize driver return types.
 - **Zero-cost:** no paid service/dependency without an ADR (ADR-016).
 - **Naming:** `kebab-case` files, `PascalCase` components/types, `camelCase`
   functions/vars, `SCREAMING_SNAKE_CASE` env keys.

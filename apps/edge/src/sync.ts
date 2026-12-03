@@ -1,5 +1,5 @@
 import { publishCatalogSchema, syncPushSchema } from "@hpos/contracts";
-import type { Db } from "@hpos/db";
+import { getDialect, sql, type Db } from "@hpos/db";
 import { newId } from "@hpos/domain";
 import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
@@ -17,21 +17,30 @@ export interface OutboxInput {
 
 export async function recordOutbox(db: Db, input: OutboxInput): Promise<void> {
   const now = new Date().toISOString();
+  const event = {
+    id: newId(),
+    tenant_id: input.tenantId,
+    venue_id: input.venueId,
+    entity: input.entity,
+    entity_id: input.entityId,
+    op: input.op,
+    payload: JSON.stringify(input.payload ?? {}),
+    idempotency_key: input.idempotencyKey ?? `sync-${newId()}`,
+    created_at: now,
+    synced_at: null,
+    attempts: 0,
+  };
+  if (getDialect(db) === "mysql") {
+    await db
+      .insertInto("outbox_events")
+      .values(event)
+      .onDuplicateKeyUpdate({ idempotency_key: sql`idempotency_key` })
+      .execute();
+    return;
+  }
   await db
     .insertInto("outbox_events")
-    .values({
-      id: newId(),
-      tenant_id: input.tenantId,
-      venue_id: input.venueId,
-      entity: input.entity,
-      entity_id: input.entityId,
-      op: input.op,
-      payload: JSON.stringify(input.payload ?? {}),
-      idempotency_key: input.idempotencyKey ?? `sync-${newId()}`,
-      created_at: now,
-      synced_at: null,
-      attempts: 0,
-    })
+    .values(event)
     .onConflict((conflict) =>
       conflict.columns(["tenant_id", "idempotency_key"]).doNothing(),
     )
@@ -214,20 +223,29 @@ export function registerEdgeSyncRoutes(app: Hono<AppEnv>, db: Db) {
       }
       const auth = context.get("auth");
       for (const event of parsed.data.events) {
+        const message = {
+          id: event.id,
+          tenant_id: event.tenant_id,
+          venue_id: event.venue_id,
+          entity: event.entity,
+          entity_id: event.entity_id,
+          op: event.op,
+          payload: event.payload,
+          idempotency_key: event.idempotency_key,
+          created_at: event.created_at,
+          applied_at: null,
+        };
+        if (getDialect(db) === "mysql") {
+          await db
+            .insertInto("inbox_messages")
+            .values(message)
+            .onDuplicateKeyUpdate({ idempotency_key: sql`idempotency_key` })
+            .execute();
+          continue;
+        }
         await db
           .insertInto("inbox_messages")
-          .values({
-            id: event.id,
-            tenant_id: event.tenant_id,
-            venue_id: event.venue_id,
-            entity: event.entity,
-            entity_id: event.entity_id,
-            op: event.op,
-            payload: event.payload,
-            idempotency_key: event.idempotency_key,
-            created_at: event.created_at,
-            applied_at: null,
-          })
+          .values(message)
           .onConflict((conflict) =>
             conflict.columns(["tenant_id", "idempotency_key"]).doNothing(),
           )

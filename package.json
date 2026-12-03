@@ -15,7 +15,7 @@
     "format:check": "prettier --check .",
     "typecheck": "turbo run typecheck",
     "test": "vitest run",
-    "test:dialect": "vitest run apps/edge/src/isolation.dialect.test.ts",
+    "test:dialect": "vitest run --no-file-parallelism apps/edge/src/isolation.dialect.test.ts apps/edge/src/sync.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:hosted": "playwright test -c playwright.hosted.config.ts",
     "splash:generate": "node scripts/generate-splash.mjs",
