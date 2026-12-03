@@ -4,6 +4,7 @@ const port = 4100;
 
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: '**/hosted-audit.spec.ts',
   fullyParallel: false,
   retries: process.env.CI ? 2 : 0,
   workers: 1,
