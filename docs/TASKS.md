@@ -89,7 +89,7 @@ start; Settings → Danger Zone can restart/shut down the edge.
 - [x] Edge container image (`docker/edge/Dockerfile`) starts without Corepack or
       network access; Compose builds it and keeps data in `edge-data`.
 - [x] CI runs the Playwright role/settings/shift smoke suite.
-- [ ] Edge one-command launcher (`start.sh`/`start.bat`/`start.ps1`): Docker
+- [x] Edge one-command launcher (`start.sh`/`start.bat`/`start.ps1`): Docker
       check, `.env` bootstrap, seed, start, print LAN URL + QR.
 - [x] Hosted-mode demo banner (sample data, not for real money, no hardware);
       KDS, lifecycle and printer/cash-drawer controls stay hidden in hosted mode.

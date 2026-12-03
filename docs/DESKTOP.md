@@ -13,16 +13,18 @@ native wrapper (Tauri) is optional — it is not required for MVP.
 ## Launcher behaviour
 
 1. Check `http://127.0.0.1:4000/api/health`. If already healthy, just open the window.
-2. Prefer `docker/edge/docker-compose.yml` → `docker compose up -d`.
-3. Else, if `apps/edge` exists → start it in the background.
-4. Else, start the **branded preview server** so the shortcut works before
+2. Detect the edge machine LAN address and write the tablet/PC URL plus a
+   terminal QR code to the log; set `POS_LAN_IP` to override detection.
+3. Prefer `docker/edge/docker-compose.yml` → `docker compose up -d`.
+4. Else, if `apps/edge` exists → start it in the background.
+5. Else, start the **branded preview server** so the shortcut works before
    Phase 0 is built. Once the real edge exists, the preview is bypassed.
 
 In a release bundle, the launcher prefers
 `docker/edge/docker-compose.release.yml`, loads the bundled edge image if it is
 missing, and keeps data in `edge-data/` beside the bundle.
-5. Open Chrome/Edge with `--app=<url>`; fall back to the default browser.
-6. Never open a console window; write everything to a log file.
+6. Open Chrome/Edge with `--app=<url>`; fall back to the default browser.
+7. Never open a console window; write everything to a log file.
 
 Logs:
 - Linux: `~/.local/state/hospitality-pos/launcher.log`

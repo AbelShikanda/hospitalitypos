@@ -39,11 +39,57 @@ notify() {
   fi
 }
 
+detect_lan_ip() {
+  if [[ -n "${POS_LAN_IP:-}" ]]; then
+    printf '%s\n' "$POS_LAN_IP"
+    return 0
+  fi
+  if [[ -n "${POS_HOST:-}" && "$POS_HOST" != "127.0.0.1" && "$POS_HOST" != "localhost" && "$POS_HOST" != "0.0.0.0" ]]; then
+    printf '%s\n' "$POS_HOST"
+    return 0
+  fi
+
+  local ip=""
+  if command -v ip >/dev/null 2>&1; then
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+  fi
+  if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+    ip="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -n 1 || true)"
+  fi
+  if [[ -z "$ip" ]] && command -v ipconfig >/dev/null 2>&1; then
+    ip="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"
+  fi
+
+  printf '%s\n' "$ip"
+}
+
+LAN_IP="$(detect_lan_ip)"
+LAN_URL="http://${LAN_IP:-$HOST}:$PORT"
+
+announce_lan_access() {
+  if [[ -z "$LAN_IP" ]]; then
+    log "Could not detect a LAN IP; set POS_LAN_IP to the edge machine address"
+    notify "Could not detect a LAN IP. Set POS_LAN_IP and relaunch."
+    return 0
+  fi
+
+  log "LAN access: $LAN_URL"
+  notify "Tablets/PCs on this Wi-Fi: $LAN_URL"
+  if [[ -f "$ROOT/scripts/lan-info.mjs" ]] && command -v node >/dev/null 2>&1; then
+    node "$ROOT/scripts/lan-info.mjs" "$LAN_URL" 2>&1 | tee -a "$LOG" || true
+  elif command -v qrencode >/dev/null 2>&1; then
+    qrencode -t ANSIUTF8 "$LAN_URL" 2>&1 | tee -a "$LOG" || true
+  else
+    log "Install qrencode or Node.js for a terminal QR code"
+  fi
+}
+
 healthy() {
   curl -fsS --max-time 2 "$URL/api/health" 2>/dev/null | grep -q '"status":"ok"'
 }
 
 open_app() {
+  announce_lan_access
   if [[ "${POS_NO_OPEN:-0}" == "1" ]]; then
     log "POS_NO_OPEN=1; not opening a browser"
     return 0

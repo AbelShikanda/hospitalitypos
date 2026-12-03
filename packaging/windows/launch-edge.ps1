@@ -15,6 +15,33 @@ function Write-Log([string]$message) {
 $port = if ($env:POS_PORT) { $env:POS_PORT } else { "4000" }
 $url = "http://127.0.0.1:$port"
 
+function Get-LanIp {
+  if ($env:POS_LAN_IP) { return $env:POS_LAN_IP }
+  $candidates = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" }
+  $candidate = $candidates |
+    Where-Object { $_.IPAddress -match "^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)" } |
+    Select-Object -First 1
+  if (-not $candidate) { $candidate = $candidates | Select-Object -First 1 }
+  if ($candidate) { return $candidate.IPAddress }
+  return $null
+}
+
+$lanIp = Get-LanIp
+$lanUrl = if ($lanIp) { "http://${lanIp}:$port" } else { $null }
+
+function Write-LanInfo {
+  if (-not $lanUrl) {
+    Write-Log "Could not detect a LAN IP; set POS_LAN_IP to the edge machine address"
+    return
+  }
+  Write-Log "LAN access: $lanUrl"
+  $lanScript = Join-Path $root "scripts\lan-info.mjs"
+  if ((Test-Path $lanScript) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+    & node $lanScript $lanUrl 2>&1 | Out-File -Append -FilePath $log
+  }
+}
+
 function Test-Healthy {
   try {
     $response = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$url/api/health"
@@ -33,6 +60,7 @@ function Wait-Healthy([int]$tries = 60) {
 }
 
 function Open-App {
+  Write-LanInfo
   if ($env:POS_NO_OPEN -eq "1") { Write-Log "POS_NO_OPEN=1; not opening a browser"; return }
 
   $browsers = @(

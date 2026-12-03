@@ -227,7 +227,7 @@ test('owner settings load areas and accept tables', async ({ page }) => {
     .getByRole('navigation', { name: 'Main' })
     .getByRole('button', { name: 'Settings' })
     .click();
-  await expect(page.getByText(/schema 24/)).toBeVisible();
+  await expect(page.getByText(/schema 25/)).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Danger zone' }),
   ).toBeVisible();
