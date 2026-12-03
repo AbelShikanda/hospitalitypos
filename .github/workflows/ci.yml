@@ -75,6 +75,16 @@ jobs:
           DB_DIALECT: mysql
           DATABASE_URL: mysql://root:postgres@localhost:3306/hpos
         run: pnpm --filter @hpos/db migrate
+      - name: Isolate tenants on Postgres
+        env:
+          TEST_DB_DIALECT: postgres
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/hpos
+        run: pnpm test:dialect
+      - name: Isolate tenants on MySQL
+        env:
+          TEST_DB_DIALECT: mysql
+          TEST_DATABASE_URL: mysql://root:postgres@localhost:3306/hpos
+        run: pnpm test:dialect
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

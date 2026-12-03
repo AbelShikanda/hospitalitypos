@@ -27,7 +27,7 @@ and a staff member can log in.
 - [x] Auth: PIN (POS) with scrypt hashes, revocable tenant-scoped sessions
       (ADR-019); cloud admin email/OTP still planned.
 - [x] Tenant-scoping middleware + isolation tests on SQLite (`apps/edge`).
-- [ ] Run the same isolation suite on Postgres **and** MySQL in the CI matrix.
+- [x] Run the same isolation suite on Postgres **and** MySQL in the CI matrix.
 - [x] PIN login rate limiting (5 failures / 60s per staff, HTTP 429).
 - [ ] CSRF review and full authentication security review.
 - [ ] Docker Compose for edge; Dockerfile for cloud; GitHub Actions CI.
