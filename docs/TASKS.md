@@ -29,7 +29,7 @@ and a staff member can log in.
 - [x] Tenant-scoping middleware + isolation tests on SQLite (`apps/edge`).
 - [x] Run the same isolation suite on Postgres **and** MySQL in the CI matrix.
 - [x] PIN login rate limiting (5 failures / 60s per staff, HTTP 429).
-- [ ] CSRF review and full authentication security review.
+- [x] CSRF review and full authentication security review.
 - [x] Docker Compose for edge; Dockerfile for cloud; GitHub Actions CI.
 - [x] CI matrix: migrations + isolation tests on Postgres **and** MySQL/MariaDB;
       edge tests on SQLite.
@@ -40,7 +40,7 @@ and a staff member can log in.
 - [x] Separate idempotent sample seeder: staff, menu/modifiers, floor/tables,
       stock/suppliers/recipes, room types/rooms and bookings; never changes the
       Admin PIN or runs automatically.
-- [ ] Zero-cost audit: all deps OSS/self-hostable; no paid service required.
+- [x] Zero-cost audit: all deps OSS/self-hostable; no paid service required.
 - [x] `docs/AGENT.md` commands verified against real scripts.
 
 ---

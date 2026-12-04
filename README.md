@@ -87,6 +87,7 @@ Start at [`docs/README.md`](docs/README.md). Key reads:
 - [`docs/BOOKING-API.md`](docs/BOOKING-API.md) — external booking channels and tokens.
 - [`docs/DESKTOP.md`](docs/DESKTOP.md) — shortcut and launcher rules.
 - [`docs/UPDATES.md`](docs/UPDATES.md) — staged edge updates and rollback.
+- [`docs/SECURITY.md`](docs/SECURITY.md) — auth, session, CSRF and license review.
 
 ## Project status
 

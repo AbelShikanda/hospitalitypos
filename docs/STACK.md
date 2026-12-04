@@ -149,3 +149,8 @@ Pin exact versions at scaffold time; these are the intended majors:
 
 Everything above is free/OSS. Recurring cost = **VPS only** (when cloud is on).
 Optional domain/status page use free/OSS options (ADR-016).
+
+`pnpm license:check` enforces the OSS baseline and currently covers 717
+packages with only permissive/OSS licenses. Runtime deps are self-hostable;
+GitHub Pages/Releases are free for the public repo. See
+[`SECURITY.md`](./SECURITY.md#zero-cost-and-license-audit).

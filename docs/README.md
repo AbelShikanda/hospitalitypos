@@ -21,6 +21,7 @@ humans and AI coding agents.
 | [`UPDATES.md`](./UPDATES.md)                 | Edge release checks, staging, update window, host apply/rollback | Update or release changes                    |
 | [`PROVISIONING.md`](./PROVISIONING.md)       | Edge box, LAN devices, printers, cloud sync and backups          | Device setup or network requirements change  |
 | [`LAUNCH.md`](./LAUNCH.md)                   | Chaos, load, security, backup and pilot drills                   | Launch checklist or drill procedure changes  |
+| [`SECURITY.md`](./SECURITY.md)               | Auth, session, CSRF and dependency-license review                | Auth or dependency posture changes           |
 | [`TASKS.md`](./TASKS.md)                     | Phased roadmap and living checklist                              | Work starts, finishes, or is re-prioritized  |
 | [`AGENT.md`](./AGENT.md)                     | Operating rules, conventions and **commit instructions**         | Conventions, commands, or guardrails change  |
 
@@ -36,8 +37,9 @@ humans and AI coding agents.
 8. `DESKTOP.md` — every release ships a desktop shortcut.
 9. `PROVISIONING.md` — prepare the edge box and venue devices.
 10. `LAUNCH.md` — run the drills before a pilot.
-11. `TASKS.md` — pick the next task.
-12. `AGENT.md` — follow the working rules while doing it.
+11. `SECURITY.md` — know the auth and CSRF boundaries.
+12. `TASKS.md` — pick the next task.
+13. `AGENT.md` — follow the working rules while doing it.
 
 ## Ground rules for this folder
 
