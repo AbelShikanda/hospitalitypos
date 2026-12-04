@@ -8,6 +8,7 @@ import {
   hashSessionToken,
   normalizeRole,
   sessionExpiry,
+  SESSION_COOKIE,
   verifyPin,
 } from "@hpos/auth";
 import {
@@ -17,7 +18,8 @@ import {
 } from "@hpos/contracts";
 import type { Db } from "@hpos/db";
 import { newId } from "@hpos/domain";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import {
   clearSessionCookie,
@@ -60,6 +62,22 @@ export interface EdgeAppOptions {
   webDist?: string | null;
   lifecycle?: LifecycleHooks;
   updates?: UpdateService;
+}
+
+const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function crossOrigin(context: Context): boolean {
+  if (!MUTATING.has(context.req.method.toUpperCase())) return false;
+  const origin = context.req.header("origin");
+  if (!origin) return false;
+  const cookie = getCookie(context, SESSION_COOKIE);
+  if (!cookie) return false;
+  const host = context.req.header("host");
+  try {
+    return !host || new URL(origin).host !== host;
+  } catch {
+    return true;
+  }
 }
 
 const LOGIN_WINDOW_MS = 60_000;
@@ -119,6 +137,12 @@ export function createEdgeApp({
   const build = new Date().toISOString();
 
   app.use("/api/*", cors());
+  app.use("/api/*", async (context, next) => {
+    if (crossOrigin(context)) {
+      return context.json({ error: "cross_origin" }, 403);
+    }
+    await next();
+  });
   app.use("/api/*", auditMiddleware(db));
 
   app.get("/api/health", (context) =>
@@ -267,15 +291,24 @@ export function createEdgeApp({
       return context.json({ error: "pin_unchanged" }, 400);
     }
 
-    await db
-      .updateTable("users")
-      .set({
-        pin_hash: hashPin(parsed.data.new_pin),
-        must_change_pin: 0,
-      })
-      .where("id", "=", auth.userId)
-      .where("tenant_id", "=", auth.tenantId)
-      .execute();
+    await db.transaction().execute(async (trx) => {
+      await trx
+        .updateTable("users")
+        .set({
+          pin_hash: hashPin(parsed.data.new_pin),
+          must_change_pin: 0,
+        })
+        .where("id", "=", auth.userId)
+        .where("tenant_id", "=", auth.tenantId)
+        .execute();
+      await trx
+        .updateTable("sessions")
+        .set({ revoked_at: new Date().toISOString() })
+        .where("tenant_id", "=", auth.tenantId)
+        .where("user_id", "=", auth.userId)
+        .where("id", "!=", auth.sessionId)
+        .execute();
+    });
 
     return context.json({ changed: true });
   });

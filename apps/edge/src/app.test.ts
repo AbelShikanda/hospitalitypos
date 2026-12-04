@@ -2718,6 +2718,68 @@ describe("menu, floor and orders", () => {
     expect((await login(app, fixture, "5678")).response.status).toBe(200);
   });
 
+  it("revokes other sessions when the PIN changes", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Alpha");
+    const app = appFor(db);
+    const current = await login(app, fixture);
+    const other = await login(app, fixture);
+
+    const changed = await app.request("/api/auth/change-pin", {
+      method: "POST",
+      headers: {
+        cookie: current.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ current_pin: "1234", new_pin: "5678" }),
+    });
+    expect(changed.status).toBe(200);
+
+    const currentSession = await app.request("/api/auth/session", {
+      headers: { cookie: current.cookie },
+    });
+    expect(currentSession.status).toBe(200);
+
+    const otherSession = await app.request("/api/auth/session", {
+      headers: { cookie: other.cookie },
+    });
+    expect(otherSession.status).toBe(401);
+  });
+
+  it("rejects cross-origin cookie mutations", async () => {
+    const db = await makeDb();
+    const fixture = await addTenant(db, "Alpha");
+    const app = appFor(db);
+    const owner = await login(app, fixture);
+
+    const crossOrigin = await app.request("/api/menu/categories", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        host: "localhost",
+        origin: "http://evil.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ name: "Hostile" }),
+    });
+    expect(crossOrigin.status).toBe(403);
+    await expect(crossOrigin.json()).resolves.toMatchObject({
+      error: "cross_origin",
+    });
+
+    const sameOrigin = await app.request("/api/menu/categories", {
+      method: "POST",
+      headers: {
+        cookie: owner.cookie,
+        host: "localhost",
+        origin: "http://localhost",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ name: "Safe" }),
+    });
+    expect(sameOrigin.status).toBe(201);
+  });
+
   it("lets owners edit and delete menu categories and items", async () => {
     const db = await makeDb();
     const fixture = await addTenant(db, "Alpha");
