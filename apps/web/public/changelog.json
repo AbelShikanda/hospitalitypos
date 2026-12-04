@@ -1,6 +1,6 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "notes": [
-    "**db:** support mysql upserts (76641f7)"
+    "**edge:** harden session and csrf handling (4f45953)"
   ]
 }

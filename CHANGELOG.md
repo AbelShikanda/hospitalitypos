@@ -1,3 +1,10 @@
+## [1.1.2](https://github.com/AbelShikanda/hospitalitypos/compare/v1.1.1...v1.1.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **edge:** harden session and csrf handling ([4f45953](https://github.com/AbelShikanda/hospitalitypos/commit/4f45953e94322917696789951efa2fe8a56190a3))
+
 ## [1.1.1](https://github.com/AbelShikanda/hospitalitypos/compare/v1.1.0...v1.1.1) (2026-12-03)
 
 
