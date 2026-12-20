@@ -63,7 +63,7 @@ it("seeds sample data idempotently without changing the default admin", async ()
   ]);
 
   expect(counts.map((row) => Number(row.count))).toEqual([
-    6, 15, 10, 9, 9, 7,
+    6, 102, 10, 67, 19, 7,
   ]);
   const admin = await db
     .selectFrom("users")
@@ -79,15 +79,25 @@ it("seeds sample data idempotently without changing the default admin", async ()
     .orderBy("number")
     .execute();
   expect(roomStatuses).toEqual([
-    { number: "101", status: "occupied" },
-    { number: "102", status: "available" },
-    { number: "103", status: "cleaning" },
-    { number: "104", status: "maintenance" },
-    { number: "201", status: "available" },
-    { number: "202", status: "available" },
-    { number: "301", status: "available" },
-    { number: "302", status: "available" },
-    { number: "303", status: "occupied" },
+    { number: "11", status: "available" },
+    { number: "12", status: "available" },
+    { number: "13", status: "occupied" },
+    { number: "14", status: "available" },
+    { number: "15", status: "cleaning" },
+    { number: "16", status: "available" },
+    { number: "17", status: "available" },
+    { number: "18", status: "available" },
+    { number: "19", status: "available" },
+    { number: "21", status: "available" },
+    { number: "22", status: "available" },
+    { number: "23", status: "available" },
+    { number: "24", status: "available" },
+    { number: "25", status: "available" },
+    { number: "26", status: "available" },
+    { number: "27", status: "available" },
+    { number: "28", status: "available" },
+    { number: "29", status: "maintenance" },
+    { number: "Suite", status: "occupied" },
   ]);
   const bookings = await db
     .selectFrom("bookings")
