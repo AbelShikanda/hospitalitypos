@@ -346,15 +346,28 @@ export function registerRoomRoutes(app: Hono<AppEnv>, db: Db) {
         .selectAll("rooms")
         .select([
           "room_types.name as room_type_name",
+          "room_types.description",
           "room_types.base_rate_minor",
           "room_types.capacity",
           "room_types.beds",
+          "room_types.has_kitchen",
+          "room_types.has_bathroom",
+          "room_types.has_wifi",
+          "room_types.has_tv",
         ])
         .where("rooms.tenant_id", "=", auth.tenantId)
         .where("rooms.venue_id", "=", venue.id)
         .orderBy("rooms.number")
         .execute();
-      return context.json(rows);
+      return context.json(
+        rows.map((row) => ({
+          ...row,
+          has_kitchen: row.has_kitchen === 1,
+          has_bathroom: row.has_bathroom === 1,
+          has_wifi: row.has_wifi === 1,
+          has_tv: row.has_tv === 1,
+        })),
+      );
     },
   );
 

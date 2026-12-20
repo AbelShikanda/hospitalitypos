@@ -1868,6 +1868,16 @@ describe("menu, floor and orders", () => {
     expect(areaResponse.status).toBe(201);
     const area = (await areaResponse.json()) as { id: string };
 
+    const renamedArea = await app.request(`/api/floor/areas/${area.id}`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Terrace 2" }),
+    });
+    expect(renamedArea.status).toBe(200);
+    await expect(renamedArea.json()).resolves.toMatchObject({
+      name: "Terrace 2",
+    });
+
     const duplicate = await app.request("/api/floor/tables", {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
@@ -1882,6 +1892,12 @@ describe("menu, floor and orders", () => {
     });
     expect(tableResponse.status).toBe(201);
     const table = (await tableResponse.json()) as { id: string };
+
+    const blockedArea = await app.request(`/api/floor/areas/${area.id}`, {
+      method: "DELETE",
+      headers: { cookie },
+    });
+    expect(blockedArea.status).toBe(409);
 
     const updated = await app.request(`/api/floor/tables/${table.id}`, {
       method: "PATCH",
@@ -1922,6 +1938,12 @@ describe("menu, floor and orders", () => {
       headers: { cookie },
     });
     expect(removed.status).toBe(204);
+
+    const removedArea = await app.request(`/api/floor/areas/${area.id}`, {
+      method: "DELETE",
+      headers: { cookie },
+    });
+    expect(removedArea.status).toBe(204);
   });
 
   it("manages menu categories and item availability", async () => {

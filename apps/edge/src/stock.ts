@@ -441,6 +441,24 @@ export function registerStockRoutes(app: Hono<AppEnv>, db: Db) {
     },
   );
 
+  app.delete(
+    "/api/recipes/:id",
+    requireAuth(db),
+    requireRole("owner", "manager"),
+    async (context) => {
+      const auth = context.get("auth");
+      const result = await db
+        .deleteFrom("recipes")
+        .where("id", "=", context.req.param("id"))
+        .where("tenant_id", "=", auth.tenantId)
+        .executeTakeFirst();
+      if (!result.numDeletedRows) {
+        return context.json({ error: "recipe_not_found" }, 404);
+      }
+      return context.body(null, 204);
+    },
+  );
+
   app.get(
     "/api/recipes",
     requireAuth(db),

@@ -159,7 +159,7 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
   app.post(
     "/api/menu/categories",
     requireAuth(db),
-    requireRole("owner"),
+    requireRole("owner", "manager"),
     async (context) => {
       const body = await context.req.json().catch(() => null);
       const parsed = createMenuCategorySchema.safeParse(body);
@@ -182,7 +182,7 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
   app.patch(
     "/api/menu/categories/:id",
     requireAuth(db),
-    requireRole("owner"),
+    requireRole("owner", "manager"),
     async (context) => {
       const body = await context.req.json().catch(() => null);
       const parsed = updateMenuCategorySchema.safeParse(body);
@@ -223,7 +223,7 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
   app.delete(
     "/api/menu/categories/:id",
     requireAuth(db),
-    requireRole("owner"),
+    requireRole("owner", "manager"),
     async (context) => {
       const auth = context.get("auth");
       const category = await db
@@ -254,7 +254,7 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
   app.patch(
     "/api/menu/items/:id",
     requireAuth(db),
-    requireRole("owner"),
+    requireRole("owner", "manager"),
     async (context) => {
       const body = await context.req.json().catch(() => null);
       const parsed = updateMenuItemSchema.safeParse(body);
@@ -335,7 +335,7 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
   app.delete(
     "/api/menu/items/:id",
     requireAuth(db),
-    requireRole("owner"),
+    requireRole("owner", "manager"),
     async (context) => {
       const auth = context.get("auth");
       const item = await db
@@ -370,7 +370,7 @@ export function registerMenuRoutes(app: Hono<AppEnv>, db: Db) {
   app.post(
     "/api/menu/items",
     requireAuth(db),
-    requireRole("owner"),
+    requireRole("owner", "manager"),
     async (context) => {
       const body = await context.req.json().catch(() => null);
       const parsed = createMenuItemSchema.safeParse(body);
