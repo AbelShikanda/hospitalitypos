@@ -113,6 +113,7 @@ data survives an edge-node restart.
 
 - [x] Menu schema: categories, items, modifier groups, availability.
 - [x] Per-venue pricing + tax rate per item (VAT-inclusive prices, ADR-020).
+- [x] Per-item VAT applicability; owners/managers can mark items VATable or exempt.
 - [x] Floor plan: areas and tables; table status (free/occupied/reserved).
 - [x] Order state machine in `domain` (open → sent → preparing → served → closed)
       with unit tests.
@@ -121,9 +122,10 @@ data survives an edge-node restart.
 - [x] Courses: menu item course and per-course firing.
 - [x] Open tabs: reopen, append rounds and send new items.
 - [x] Move/merge tables with table-status updates and audit events.
-- [x] Settings-based floor management: add areas/tables, rename/reseat, delete
-      only when no open order, duplicate-name guard.
-- [x] Settings-based menu management: add/rename/delete categories, add/edit/delete items, price, availability, course and station.
+- [x] Settings-based floor management: add/rename/delete empty areas, add/rename/
+      reseat/delete tables, duplicate-name guard, delete table only when no open
+      order.
+- [x] Settings-based menu management: add/rename/delete categories, add/edit/delete items, price, availability, course, VAT and station (owner/manager).
 - [x] Local persistence on edge (SQLite) + restart survival.
 - [x] Optimistic UI in PWA with queued-write indicator.
 - [x] Idempotency keys on order creation and safe transition retries.
@@ -139,6 +141,10 @@ and checked out; housekeeping can update room status without cash access.
 
 - [x] Room types with rate, capacity, beds and kitchen/bathroom/Wi-Fi/TV flags.
 - [x] Rooms with number, floor and available/occupied/cleaning/maintenance status.
+- [x] Sample demo rooms: Deluxe (13, 23 at KES 2,500), Standard (11, 12, 15, 16,
+      17, 21, 22, 25, 26, 27 at KES 3,000), Exec Type1 (18, 28 at KES 4,000),
+      Exec Type2 (14, 19, 24, 29 at KES 5,000) and Suite at KES 10,000, with
+      amenities shown on room cards.
 - [x] Manual bookings: guest details, dates, rate, deposit and notes.
 - [x] Role access: owner/manager/cashier manage bookings; housekeeping sees rooms
       and updates cleaning status; waiters and kitchen have no room access.
@@ -191,7 +197,9 @@ all with the internet unplugged.
 
 - [x] Money/tax engine in `domain`: line totals, discounts, tips, VAT, rounding;
       exhaustive unit tests.
-- [x] Bill view: subtotal, tax, discount, tip, total.
+- [x] Bill view: subtotal, tax, catering levy, discount, tip, total.
+- [x] Owner-configurable catering levy added across all products after discounts (ADR-050).
+- [x] Tips are hidden from billing and receipts whenever the owner disables them.
 - [x] Split by amount with deterministic remainder handling.
 - [x] Split by item / by seat (split-by-amount and multi-payment capture ship).
 - [x] Void/comp with reason + role check + audit entry.
@@ -246,7 +254,7 @@ Z-report that balances.
 - [x] Clock-in/out; active shift per staff per venue.
 - [x] Per-staff sales attribution on orders and payments.
 - [x] Shift close: cash counted vs expected, payment breakdown, Z-report.
-- [x] Shift history + CSV export.
+- [x] Shift history + CSV/XLSX/PDF export.
 - [x] Staff CRUD with owner-only deletion and privileged-role grants; only
       active users appear at login.
 - [x] Housekeeping role; waiter/housekeeping shifts record time and notes only,
@@ -290,6 +298,11 @@ count adjusts levels with an audit trail.
       Stock navigation is hidden.
 - [x] Stock navigation is shown to owner and manager while enabled and hidden
       for everyone when the owner disables it; managers can manage stock.
+- [x] Straightforward stock workflow: plain-language recipes/counts/adjust
+      guidance, per-row adjust/count actions and recipe-link management.
+- [x] Sample menu seeded with the full restaurant menu, base-unit stock items
+      and recipes (Choma, breakfast, beverages, vegetarian, soups,
+      accompaniments, chicken, fish, meat, pork and snacks).
 
 ---
 
@@ -297,11 +310,12 @@ count adjusts levels with an audit trail.
 
 **Exit:** Owner can see today's sales, payment mix, top items and tax summary.
 
-- [x] Daily sales summary (gross, net, tax, discounts, tips, voids).
+- [x] Daily sales summary (gross, net, tax, levy, discounts, tips, voids).
 - [x] Payment mix (cash / M-Pesa manual / Daraja / card).
 - [x] Top items and category performance.
 - [x] Staff performance.
-- [x] Tax (VAT) summary + export (CSV).
+- [x] Tax (VAT) summary + export (CSV/XLSX/PDF).
+- [x] Catering levy summary in reports.
 - [x] Date-range filters on the edge (per-tenant views arrive with cloud sync).
 
 ---

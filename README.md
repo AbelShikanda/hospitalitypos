@@ -101,10 +101,11 @@ and drawer kick are in place. Phase 3 adds idempotent cash, manual M-Pesa and
 PDQ standalone capture with confirmation, reversal and reconciliation. Daraja
 STK Push with encrypted per-tenant credentials and callback confirmation is in
 place. KDS station routing, live SSE tickets and reprints are live. Phase 5 adds
-role-gated discounts/voids, clock-in/out, per-staff sales, Z-reports and CSV
-export. Phase 6 adds recipe-based stock depletion, low-stock alerts, counts and
-suppliers. Phase 7 adds derived sales, payment, item, staff and VAT reports with
-date filters and CSV export. Phase 8 adds edge→cloud sync with idempotent
+role-gated discounts/voids, clock-in/out, per-staff sales, Z-reports and
+CSV/XLSX/PDF export. Phase 6 adds recipe-based stock depletion, low-stock alerts,
+counts, adjustments, suppliers and a full restaurant sample menu. Phase 7 adds
+derived sales, payment, item, staff, VAT and catering-levy reports with date
+filters and CSV/XLSX/PDF export. Menu items can be marked VATable or exempt. Phase 8 adds edge→cloud sync with idempotent
 outbox/inbox events, cursors, heartbeat telemetry, catalog publishing and cloud
 aggregates. Phase 9 adds launch drills, load/backup scripts and provisioning
 guides. Integrated PDQ and encrypted backups remain queued in `docs/TASKS.md`.
