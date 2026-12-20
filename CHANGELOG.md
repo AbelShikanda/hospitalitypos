@@ -1,3 +1,13 @@
+# [1.2.0](https://github.com/AbelShikanda/hospitalitypos/compare/v1.1.2...v1.2.0) (2026-12-20)
+
+
+### Features
+
+* **db:** replace sample menu with Hyden Social House ([c8c5292](https://github.com/AbelShikanda/hospitalitypos/commit/c8c5292090ba6f83de3e376d661d24a2349a16b3))
+* **edge:** improve floor, room, menu and stock management ([5bb2cc5](https://github.com/AbelShikanda/hospitalitypos/commit/5bb2cc53ed19329eb9bfb9f7fcbb01bcb0e694c3))
+* **pos:** add catering levy, per-item VAT and XLSX/PDF exports ([1179f90](https://github.com/AbelShikanda/hospitalitypos/commit/1179f90dc46723c6d0a8daa2d3fb147be7343352))
+* **web:** wire levy, VAT, exports and management controls ([97c3074](https://github.com/AbelShikanda/hospitalitypos/commit/97c30742fc1093473f823a12f9aa26e8c8417574))
+
 ## [1.1.2](https://github.com/AbelShikanda/hospitalitypos/compare/v1.1.1...v1.1.2) (2026-12-04)
 
 

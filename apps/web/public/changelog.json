@@ -1,6 +1,9 @@
 {
-  "version": "1.1.2",
+  "version": "1.2.0",
   "notes": [
-    "**edge:** harden session and csrf handling (4f45953)"
+    "**db:** replace sample menu with Hyden Social House (c8c5292)",
+    "**edge:** improve floor, room, menu and stock management (5bb2cc5)",
+    "**pos:** add catering levy, per-item VAT and XLSX/PDF exports (1179f90)",
+    "**web:** wire levy, VAT, exports and management controls (97c3074)"
   ]
 }
