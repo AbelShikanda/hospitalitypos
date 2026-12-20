@@ -21,6 +21,7 @@ Practical reference. Rationale and tradeoffs live in [`DECISIONS.md`](./DECISION
 | Jobs | DB-backed queue + cron (cloud); in-process (edge) | No Redis required |
 | Payments | Daraja STK Push, manual M-Pesa ref, PDQ card-terminal bridge | Kenya-first; see [`PAYMENTS.md`](./PAYMENTS.md) |
 | Printing | ESC/POS via edge device bridge | USB/serial/TCP 9100 |
+| Exports | ExcelJS + pdf-lib | CSV/XLSX/PDF for reports and Z-reports |
 | Testing | Vitest + Playwright + MSW | Money/sync/tenant isolation |
 | Observability | Pino + Sentry + audit log | Append-only money trail |
 | CI/CD | GitHub Actions + Docker | Dual-dialect matrix |

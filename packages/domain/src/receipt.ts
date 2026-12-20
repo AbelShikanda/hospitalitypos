@@ -56,6 +56,9 @@ export function formatReceiptText(input: ReceiptInput, width = 32): string {
     output.push(row("Discount", `-${formatKES(input.bill.discountMinor)}`, width));
   }
   output.push(row("VAT", formatKES(input.bill.taxMinor), width));
+  if (input.bill.levyMinor) {
+    output.push(row("Catering levy", formatKES(input.bill.levyMinor), width));
+  }
   output.push(row("Total", formatKES(input.bill.totalMinor), width));
   if (input.bill.tipMinor) {
     output.push(row("Tip", formatKES(input.bill.tipMinor), width));

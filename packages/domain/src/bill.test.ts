@@ -18,6 +18,8 @@ describe("bill totals", () => {
       discountMinor: 0,
       netMinor: 150000,
       taxMinor: 24000,
+      levyMinor: 0,
+      levyBps: 0,
       totalMinor: 174000,
       tipMinor: 0,
       payableMinor: 174000,
@@ -46,6 +48,17 @@ describe("bill totals", () => {
       totalMinor: 174000,
       tipMinor: 5000,
       payableMinor: 179000,
+    });
+  });
+
+  it("adds a catering levy after discounts", () => {
+    expect(
+      billTotals(lines, { discountMinor: 17400, levyBps: 200 }),
+    ).toMatchObject({
+      grossMinor: 174000,
+      discountMinor: 17400,
+      levyMinor: 3132,
+      totalMinor: 159732,
     });
   });
 
@@ -94,5 +107,24 @@ describe("bill splits", () => {
     expect(
       split.reduce((sum, part) => sum + part.taxMinor, 0),
     ).toBe(full.taxMinor);
+  });
+
+  it("allocates the catering levy across split groups", () => {
+    const adjustments = { discountMinor: 10000, levyBps: 200 };
+    const split = splitBillByGroups(
+      [
+        { key: "seat-1", lines: [lines[0]!] },
+        { key: "seat-2", lines: [lines[1]!] },
+      ],
+      adjustments,
+    );
+    const full = billTotals(lines, adjustments);
+
+    expect(split.reduce((sum, part) => sum + part.levyMinor, 0)).toBe(
+      full.levyMinor,
+    );
+    expect(split.reduce((sum, part) => sum + part.payableMinor, 0)).toBe(
+      full.payableMinor,
+    );
   });
 });

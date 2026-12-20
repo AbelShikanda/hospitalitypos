@@ -1385,6 +1385,29 @@ covered by the PostgreSQL/MySQL sync and settings integration tests.
 
 ---
 
+## ADR-050 — Catering levy and per-item VAT
+
+**Status:** Accepted
+
+**Context:** The venue needs a catering levy applied to all products, while VAT
+must apply only to some menu items. Prices remain VAT-inclusive, as in ADR-020.
+The levy is a separate charge and must appear on bills, receipts, orders,
+reports and exports.
+
+**Decision:** Store the levy rate on `venue_settings.catering_levy_bps` (basis
+points) and snapshot it on each order with `levy_bps` and `levy_minor`. The levy
+is calculated on the discounted gross and added on top of the order total
+(`net + VAT + levy`). Per-item VAT uses the existing `menu_items.tax_rate`
+(16 for VATable, 0 for exempt) and is snapshotted onto order items. Owners and
+managers can toggle VAT per item in the menu editor. Reports and receipt
+printing include the levy.
+
+**Consequences:** Existing venues default to a 0% levy until the owner sets a
+rate. Historical orders keep the rate they were charged. Changing a menu item's
+VAT applicability affects future orders only, never historical snapshots.
+
+---
+
 ## Open decisions (not yet resolved)
 
 - PDQ vendor/bank (e.g. local acquirer, Pesapal, DPO) and protocol (LAN/SDK/

@@ -23,6 +23,7 @@ export interface VenueSettingsTable {
   tip_enabled: number;
   tip_threshold_minor: number;
   tip_percent: number;
+  catering_levy_bps: number;
   update_auto: number;
   update_window_start: string;
   update_window_end: string;
@@ -175,6 +176,8 @@ export interface OrdersTable {
   subtotal_minor: number;
   tax_minor: number;
   total_minor: number;
+  levy_minor: number;
+  levy_bps: number;
   notes: string | null;
   discount_minor: number;
   discount_reason: string | null;

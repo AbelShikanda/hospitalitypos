@@ -11,6 +11,7 @@ export interface BillAdjustments {
   discountMinor?: number;
   discountPercent?: number;
   tipMinor?: number;
+  levyBps?: number;
 }
 
 export interface BillTotals {
@@ -18,6 +19,8 @@ export interface BillTotals {
   discountMinor: number;
   netMinor: number;
   taxMinor: number;
+  levyMinor: number;
+  levyBps: number;
   totalMinor: number;
   tipMinor: number;
   payableMinor: number;
@@ -81,7 +84,11 @@ function calculateBill(
   });
 
   const tipMinor = Math.max(0, adjustments.tipMinor ?? 0);
-  const totalMinor = netMinor + taxMinor;
+  const levyBps = Math.max(0, Math.round(adjustments.levyBps ?? 0));
+  const levyMinor = Math.round(
+    (Math.max(0, grossMinor - discountMinor) * levyBps) / 10000,
+  );
+  const totalMinor = netMinor + taxMinor + levyMinor;
 
   return {
     totals: {
@@ -89,6 +96,8 @@ function calculateBill(
       discountMinor,
       netMinor,
       taxMinor,
+      levyMinor,
+      levyBps,
       totalMinor,
       tipMinor,
       payableMinor: totalMinor + tipMinor,
@@ -114,6 +123,21 @@ export function splitBillByGroups(
     group.lines.reduce((sum, line) => sum + line.totalMinor, 0),
   );
   const groupTips = allocateByWeights(totals.tipMinor, groupGross);
+  let discountIndex = 0;
+  const groupDiscounts = groups.map((group) => {
+    let discount = 0;
+    for (let index = 0; index < group.lines.length; index += 1) {
+      discount += lineDiscounts[discountIndex] ?? 0;
+      discountIndex += 1;
+    }
+    return discount;
+  });
+  const groupLevies = allocateByWeights(
+    totals.levyMinor,
+    groupGross.map((gross, index) =>
+      Math.max(0, gross - (groupDiscounts[index] ?? 0)),
+    ),
+  );
   let lineIndex = 0;
 
   return groups.map((group, groupIndex) => {
@@ -135,7 +159,8 @@ export function splitBillByGroups(
       lineIndex += 1;
     }
 
-    const totalMinor = netMinor + taxMinor;
+    const levyMinor = groupLevies[groupIndex] ?? 0;
+    const totalMinor = netMinor + taxMinor + levyMinor;
     const tipMinor = groupTips[groupIndex] ?? 0;
 
     return {
@@ -144,6 +169,8 @@ export function splitBillByGroups(
       discountMinor,
       netMinor,
       taxMinor,
+      levyMinor,
+      levyBps: totals.levyBps,
       totalMinor,
       tipMinor,
       payableMinor: totalMinor + tipMinor,

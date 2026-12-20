@@ -116,6 +116,7 @@ export const updateVenueSettingsSchema = z.object({
   tip_enabled: z.boolean().optional(),
   tip_threshold_minor: z.number().int().nonnegative().optional(),
   tip_percent: z.number().min(0).max(100).optional(),
+  catering_levy_bps: z.number().int().min(0).max(10000).optional(),
   update_auto: z.boolean().optional(),
   update_window_start: updateTimeSchema.optional(),
   update_window_end: updateTimeSchema.optional(),
@@ -132,6 +133,7 @@ export const venueSettingsSchema = z.object({
   tip_enabled: z.boolean(),
   tip_threshold_minor: z.number().int().nonnegative(),
   tip_percent: z.number().int().min(0).max(100),
+  catering_levy_bps: z.number().int().min(0).max(10000),
   update_auto: z.boolean(),
   update_window_start: z.string(),
   update_window_end: z.string(),
@@ -525,6 +527,10 @@ export const createAreaSchema = z.object({
   sort_order: z.number().int().nonnegative().default(0),
 });
 
+export const updateAreaSchema = createAreaSchema
+  .omit({ venue_id: true })
+  .partial();
+
 export const updateOrderNotesSchema = z.object({
   notes: z.string().max(500).nullable(),
 });
@@ -863,6 +869,8 @@ export const orderSchema = z.object({
   subtotal_minor: z.number().int().nonnegative(),
   tax_minor: z.number().int().nonnegative(),
   total_minor: z.number().int().nonnegative(),
+  levy_minor: z.number().int().nonnegative().default(0),
+  levy_bps: z.number().int().nonnegative().default(0),
   notes: z.string().nullable(),
   discount_minor: z.number().int().nonnegative().default(0),
   discount_reason: z.string().nullable().optional(),
@@ -907,6 +915,7 @@ export type CreateMenuCategory = z.infer<typeof createMenuCategorySchema>;
 export type UpdateMenuCategory = z.infer<typeof updateMenuCategorySchema>;
 export type UpdateTable = z.infer<typeof updateTableSchema>;
 export type CreateArea = z.infer<typeof createAreaSchema>;
+export type UpdateArea = z.infer<typeof updateAreaSchema>;
 export type UpdateOrderNotes = z.infer<typeof updateOrderNotesSchema>;
 export type UpdateVenueSettings = z.infer<typeof updateVenueSettingsSchema>;
 export type VenueSettings = z.infer<typeof venueSettingsSchema>;

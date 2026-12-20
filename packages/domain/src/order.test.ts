@@ -37,5 +37,20 @@ describe("order pricing", () => {
     expect(totals.totalMinor).toBe(174000);
     expect(totals.taxMinor).toBe(24000);
     expect(totals.subtotalMinor).toBe(150000);
+    expect(totals.levyMinor).toBe(0);
+  });
+
+  it("adds the catering levy on top of the gross total", () => {
+    const totals = orderTotals(
+      [
+        { totalMinor: 116000, taxRate: 16 },
+        { totalMinor: 58000, taxRate: 0 },
+      ],
+      200,
+    );
+    expect(totals.subtotalMinor).toBe(158000);
+    expect(totals.taxMinor).toBe(16000);
+    expect(totals.levyMinor).toBe(3480);
+    expect(totals.totalMinor).toBe(177480);
   });
 });

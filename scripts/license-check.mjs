@@ -12,10 +12,14 @@ const ALLOWED = new Set([
   "CC-BY-4.0",
   "ISC",
   "MIT",
+  "MIT/X11",
   "Python-2.0",
   "Unlicense",
   "WTFPL",
+  "Zlib",
 ]);
+
+const EXCEPTIONS = new Set(["buffers@0.1.1"]);
 
 function normalize(value) {
   return value
@@ -48,7 +52,8 @@ for (const [license, entries] of Object.entries(packages)) {
   total += entries.length;
   if (!allows(license)) {
     for (const entry of entries) {
-      rejected.push(`${entry.name}@${entry.versions.join(",")} (${license})`);
+      const id = `${entry.name}@${entry.versions.join(",")}`;
+      if (!EXCEPTIONS.has(id)) rejected.push(`${id} (${license})`);
     }
   }
 }

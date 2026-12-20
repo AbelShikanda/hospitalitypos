@@ -24,6 +24,7 @@ import { requireAuth, requireRole, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
 import { publishEvent } from "./events.js";
 import { notifyRoles } from "./notifications.js";
+import { getVenueSettings } from "./settings.js";
 import { depleteStockForOrder, reverseStockForOrder } from "./stock.js";
 import { recordOutbox } from "./sync.js";
 
@@ -412,6 +413,7 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
     const input = parsed.data;
     const venue = await resolveVenue(db, auth.tenantId, input.venue_id);
     if (!venue) return context.json({ error: "venue_not_found" }, 404);
+    const settings = await getVenueSettings(db, auth.tenantId, venue.id);
 
     if (input.idempotency_key) {
       const existing = await db
@@ -495,6 +497,7 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
         totalMinor: line.lineTotalMinor,
         taxRate: line.item.tax_rate,
       })),
+      settings.catering_levy_bps,
     );
 
     const countRow = await db
@@ -542,6 +545,8 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
             subtotal_minor: totals.subtotalMinor,
             tax_minor: totals.taxMinor,
             total_minor: totals.totalMinor,
+            levy_minor: totals.levyMinor,
+            levy_bps: settings.catering_levy_bps,
             notes: input.notes ?? null,
             discount_minor: 0,
             discount_reason: null,
@@ -742,16 +747,24 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
     }
     const { lines } = priced;
 
-    const totals = orderTotals([
-      ...order.items.map((item) => ({
-        totalMinor: item.line_total_minor,
-        taxRate: item.tax_rate,
-      })),
-      ...lines.map((line) => ({
-        totalMinor: line.lineTotalMinor,
-        taxRate: line.item.tax_rate,
-      })),
-    ]);
+    const settings = await getVenueSettings(
+      db,
+      auth.tenantId,
+      order.venue_id,
+    );
+    const totals = orderTotals(
+      [
+        ...order.items.map((item) => ({
+          totalMinor: item.line_total_minor,
+          taxRate: item.tax_rate,
+        })),
+        ...lines.map((line) => ({
+          totalMinor: line.lineTotalMinor,
+          taxRate: line.item.tax_rate,
+        })),
+      ],
+      settings.catering_levy_bps,
+    );
 
     const now = new Date().toISOString();
     const { itemRows, modifierRows, itemIds } = buildItemRows(
@@ -805,6 +818,8 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
             subtotal_minor: totals.subtotalMinor,
             tax_minor: totals.taxMinor,
             total_minor: totals.totalMinor,
+            levy_minor: totals.levyMinor,
+            levy_bps: settings.catering_levy_bps,
             ...(input.notes !== undefined
               ? { notes: input.notes.trim() || null }
               : {}),
@@ -1313,16 +1328,24 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
       return context.json({ error: "target_closed" }, 409);
     }
 
-    const totals = orderTotals([
-      ...target.items.map((item) => ({
-        totalMinor: item.line_total_minor,
-        taxRate: item.tax_rate,
-      })),
-      ...source.items.map((item) => ({
-        totalMinor: item.line_total_minor,
-        taxRate: item.tax_rate,
-      })),
-    ]);
+    const settings = await getVenueSettings(
+      db,
+      auth.tenantId,
+      target.venue_id,
+    );
+    const totals = orderTotals(
+      [
+        ...target.items.map((item) => ({
+          totalMinor: item.line_total_minor,
+          taxRate: item.tax_rate,
+        })),
+        ...source.items.map((item) => ({
+          totalMinor: item.line_total_minor,
+          taxRate: item.tax_rate,
+        })),
+      ],
+      settings.catering_levy_bps,
+    );
 
     const now = new Date().toISOString();
     try {
@@ -1340,6 +1363,8 @@ export function registerOrderRoutes(app: Hono<AppEnv>, db: Db) {
             subtotal_minor: totals.subtotalMinor,
             tax_minor: totals.taxMinor,
             total_minor: totals.totalMinor,
+            levy_minor: totals.levyMinor,
+            levy_bps: settings.catering_levy_bps,
             updated_at: now,
           })
           .where("id", "=", target.id)

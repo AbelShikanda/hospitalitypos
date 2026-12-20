@@ -471,7 +471,7 @@ export async function hostedFetch(
     return jsonResponse({
       app: "hosted-demo",
       edge: "hosted-demo",
-      schema: 25,
+      schema: 26,
       build: now(),
     });
   }
@@ -503,6 +503,7 @@ export async function hostedFetch(
       tip_enabled: true,
       tip_threshold_minor: 0,
       tip_percent: 10,
+      catering_levy_bps: 0,
     });
   }
   if (path === "/api/stations") {

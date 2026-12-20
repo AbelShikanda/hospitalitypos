@@ -85,6 +85,7 @@ export async function seed(db: Kysely<Database>): Promise<void> {
       tip_enabled: 0,
       tip_threshold_minor: 0,
       tip_percent: 0,
+      catering_levy_bps: 0,
       update_auto: 0,
       update_window_start: "02:00",
       update_window_end: "05:00",

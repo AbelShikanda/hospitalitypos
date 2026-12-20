@@ -15,7 +15,9 @@
     "@hpos/contracts": "workspace:*",
     "@hpos/db": "workspace:*",
     "@hpos/domain": "workspace:*",
-    "hono": "^4.6.0"
+    "exceljs": "^4.4.0",
+    "hono": "^4.6.0",
+    "pdf-lib": "^1.17.1"
   },
   "devDependencies": {
     "@hpos/config": "workspace:*"

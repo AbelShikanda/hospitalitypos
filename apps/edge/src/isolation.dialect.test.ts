@@ -118,6 +118,7 @@ describe.skipIf(!dialect || !url)(
           body: JSON.stringify({
             venue_id: alpha.venueId,
             stock_enabled: stockEnabled,
+            catering_levy_bps: 200,
           }),
         });
         expect(settings.status).toBe(200);
@@ -131,6 +132,7 @@ describe.skipIf(!dialect || !url)(
       await expect(saved.json()).resolves.toMatchObject({
         venue_id: alpha.venueId,
         stock_enabled: true,
+        catering_levy_bps: 200,
       });
     });
   },

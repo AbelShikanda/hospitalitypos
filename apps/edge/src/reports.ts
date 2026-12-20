@@ -3,6 +3,7 @@ import type { Db } from "@hpos/db";
 import type { Hono } from "hono";
 import { requireAuth, requireRole, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
+import { buildPdf, buildXlsx } from "./export.js";
 
 function bound(value: string | undefined, end: boolean): string | undefined {
   if (!value) return undefined;
@@ -86,6 +87,7 @@ function buildReport(data: Awaited<ReturnType<typeof loadReportData>>) {
 
   const grossMinor = sales.reduce((sum, order) => sum + order.total_minor, 0);
   const taxMinor = sales.reduce((sum, order) => sum + order.tax_minor, 0);
+  const levyMinor = sales.reduce((sum, order) => sum + order.levy_minor, 0);
   const discountsMinor = sales.reduce(
     (sum, order) => sum + order.discount_minor,
     0,
@@ -194,8 +196,12 @@ function buildReport(data: Awaited<ReturnType<typeof loadReportData>>) {
     summary: {
       orders: sales.length,
       gross_minor: grossMinor,
-      net_minor: Math.max(0, grossMinor - taxMinor - discountsMinor),
+      net_minor: Math.max(
+        0,
+        grossMinor - taxMinor - levyMinor - discountsMinor,
+      ),
       tax_minor: taxMinor,
+      levy_minor: levyMinor,
       discounts_minor: discountsMinor,
       tips_minor: tipsMinor,
       voids_minor: voidsMinor,
@@ -294,6 +300,32 @@ export function registerReportRoutes(app: Hono<AppEnv>, db: Db) {
         ...Object.entries(report.summary).map(([key, value]) => [key, value]),
         ...report.payment_mix.map((row) => [`payment:${row.method}`, row.minor]),
       ];
+    }
+
+    const format = context.req.query("format") ?? "csv";
+    if (format === "xlsx") {
+      const bytes = await buildXlsx(rows, `report-${section}`);
+      context.header(
+        "Content-Type",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+      context.header(
+        "Content-Disposition",
+        `attachment; filename="report-${section}.xlsx"`,
+      );
+      return context.body(bytes);
+    }
+    if (format === "pdf") {
+      const bytes = await buildPdf(
+        rows,
+        `Report: ${section} (${from.slice(0, 10)} to ${to.slice(0, 10)})`,
+      );
+      context.header("Content-Type", "application/pdf");
+      context.header(
+        "Content-Disposition",
+        `attachment; filename="report-${section}.pdf"`,
+      );
+      return context.body(bytes);
     }
 
     context.header("Content-Type", "text/csv; charset=utf-8");

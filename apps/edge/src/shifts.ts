@@ -5,6 +5,7 @@ import type { Hono } from "hono";
 import { normalizeRole } from "@hpos/auth";
 import { requireAuth, type AppEnv } from "./auth.js";
 import { resolveVenue } from "./context.js";
+import { buildPdf, buildXlsx } from "./export.js";
 import { getVenueSettings } from "./settings.js";
 
 const CASH_ROLES = ["owner", "manager", "cashier"];
@@ -410,25 +411,53 @@ export function registerShiftRoutes(app: Hono<AppEnv>, db: Db) {
       .orderBy("created_at")
       .execute();
 
-    const rows = [
-      "created_at,method,status,amount_minor,provider_ref",
-      ...payments.map((payment) =>
-        [
-          payment.created_at,
-          payment.method,
-          payment.status,
-          payment.amount_minor,
-          payment.provider_ref ?? "",
-        ]
+    const rows: Array<Array<string | number>> = [
+      ["created_at", "method", "status", "amount_minor", "provider_ref"],
+      ...payments.map((payment) => [
+        payment.created_at,
+        payment.method,
+        payment.status,
+        payment.amount_minor,
+        payment.provider_ref ?? "",
+      ]),
+    ];
+    const format = context.req.query("format") ?? "csv";
+    if (format === "xlsx") {
+      const bytes = await buildXlsx(rows, `shift-${shift.id}`);
+      context.header(
+        "Content-Type",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+      context.header(
+        "Content-Disposition",
+        `attachment; filename="shift-${shift.id}.xlsx"`,
+      );
+      return context.body(bytes);
+    }
+    if (format === "pdf") {
+      const bytes = await buildPdf(
+        rows,
+        `Shift ${shift.user_name} (${shift.clock_in_at.slice(0, 10)})`,
+      );
+      context.header("Content-Type", "application/pdf");
+      context.header(
+        "Content-Disposition",
+        `attachment; filename="shift-${shift.id}.pdf"`,
+      );
+      return context.body(bytes);
+    }
+    const csv = rows
+      .map((row) =>
+        row
           .map((value) => `"${String(value).replace(/"/g, '""')}"`)
           .join(","),
-      ),
-    ];
+      )
+      .join("\n");
     context.header("Content-Type", "text/csv; charset=utf-8");
     context.header(
       "Content-Disposition",
       `attachment; filename="shift-${shift.id}.csv"`,
     );
-    return context.body(rows.join("\n"));
+    return context.body(csv);
   });
 }

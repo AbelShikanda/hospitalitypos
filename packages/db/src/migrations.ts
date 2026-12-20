@@ -1724,6 +1724,38 @@ const orderItemSeats: Migration = {
   },
 };
 
+const cateringLevy: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema
+      .alterTable("venue_settings")
+      .addColumn("catering_levy_bps", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .execute();
+    await db.schema
+      .alterTable("orders")
+      .addColumn("levy_minor", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .execute();
+    await db.schema
+      .alterTable("orders")
+      .addColumn("levy_bps", "integer", (column) =>
+        column.notNull().defaultTo(0),
+      )
+      .execute();
+  },
+
+  async down(db: Kysely<any>) {
+    await db.schema.alterTable("orders").dropColumn("levy_bps").execute();
+    await db.schema.alterTable("orders").dropColumn("levy_minor").execute();
+    await db.schema
+      .alterTable("venue_settings")
+      .dropColumn("catering_levy_bps")
+      .execute();
+  },
+};
+
 const migrations: Record<string, Migration> = {
   "001_initial": initial,
   "002_sessions": sessions,
@@ -1750,6 +1782,7 @@ const migrations: Record<string, Migration> = {
   "023_audit_and_reservations": auditsAndReservations,
   "024_deposits_and_workflow_locking": depositsAndWorkflowLocking,
   "025_order_item_seats": orderItemSeats,
+  "026_catering_levy": cateringLevy,
 };
 
 export const migrationProvider: MigrationProvider = {

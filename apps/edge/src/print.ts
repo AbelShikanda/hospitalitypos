@@ -9,6 +9,7 @@ import {
 import type { Hono } from "hono";
 import { requireAuth, type AppEnv } from "./auth.js";
 import { loadOrder } from "./orders.js";
+import { getVenueSettings } from "./settings.js";
 import { sendPrintJob, type PrintPayload } from "./printer.js";
 
 let processing = false;
@@ -76,7 +77,7 @@ export function registerPrintRoutes(app: Hono<AppEnv>, db: Db) {
     const order = await loadOrder(db, auth.tenantId, input.order_id);
     if (!order) return context.json({ error: "order_not_found" }, 404);
 
-    const [venue, tenant] = await Promise.all([
+    const [venue, tenant, settings] = await Promise.all([
       db
         .selectFrom("venues")
         .select("name")
@@ -88,6 +89,7 @@ export function registerPrintRoutes(app: Hono<AppEnv>, db: Db) {
         .select("name")
         .where("id", "=", auth.tenantId)
         .executeTakeFirst(),
+      getVenueSettings(db, auth.tenantId, order.venue_id),
     ]);
 
     const bill = billTotals(
@@ -99,7 +101,8 @@ export function registerPrintRoutes(app: Hono<AppEnv>, db: Db) {
       {
         discountMinor: order.discount_minor,
         discountPercent: input.discount_percent,
-        tipMinor: input.tip_minor,
+        tipMinor: settings.tip_enabled ? input.tip_minor : 0,
+        levyBps: settings.catering_levy_bps,
       },
     );
 
