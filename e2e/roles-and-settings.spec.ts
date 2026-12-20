@@ -227,7 +227,7 @@ test('owner settings load areas and accept tables', async ({ page }) => {
     .getByRole('navigation', { name: 'Main' })
     .getByRole('button', { name: 'Settings' })
     .click();
-  await expect(page.getByText(/schema 25/)).toBeVisible();
+  await expect(page.getByText(/schema 26/)).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Danger zone' }),
   ).toBeVisible();
@@ -241,12 +241,39 @@ test('owner settings load areas and accept tables', async ({ page }) => {
     page.getByRole('heading', { name: 'E2E Terrace', level: 3 }),
   ).toBeVisible();
 
+  const areaRow = () =>
+    page.locator('.category-admin-list > div').filter({ hasText: 'E2E' });
+  await areaRow().getByRole('button', { name: 'Rename' }).click();
+  const editingArea = page
+    .locator('.category-admin-list > div')
+    .filter({ has: page.getByRole('button', { name: 'Save' }) });
+  await editingArea.locator('input').fill('E2E Patio');
+  await editingArea.getByRole('button', { name: 'Save' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'E2E Patio', level: 3 }),
+  ).toBeVisible();
+
   await page.getByRole('combobox', { name: 'Area' }).selectOption({
-    label: 'E2E Terrace',
+    label: 'E2E Patio',
   });
   await page.getByLabel('Table name', { exact: true }).fill('T-E2E');
   await page.getByRole('button', { name: 'Add table' }).click();
   await expect(page.getByText('T-E2E', { exact: true })).toBeVisible();
+  await expect(
+    areaRow().getByRole('button', { name: 'Remove' }),
+  ).toBeDisabled();
+
+  await page
+    .locator('.split-list > div')
+    .filter({ hasText: 'T-E2E' })
+    .getByRole('button', { name: 'Remove' })
+    .click();
+  await expect(page.getByText('T-E2E', { exact: true })).toHaveCount(0);
+  page.once('dialog', (dialog) => void dialog.accept());
+  await areaRow().getByRole('button', { name: 'Remove' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'E2E Patio', level: 3 }),
+  ).toHaveCount(0);
 });
 
 test('tablet widths keep reservations and activity usable', async ({ page }) => {

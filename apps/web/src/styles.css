@@ -2908,3 +2908,44 @@ input[type="radio"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.stock-inline-form,
+.stock-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stock-inline-form input {
+  width: 92px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.stock-inline-form input:nth-of-type(2) {
+  width: 140px;
+}
+
+.stock-help .split-list > div {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.stock-help small {
+  display: block;
+  margin-top: 4px;
+}
+
+.export-links {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}

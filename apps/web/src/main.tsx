@@ -201,6 +201,7 @@ type Report = {
     gross_minor: number;
     net_minor: number;
     tax_minor: number;
+    levy_minor: number;
     discounts_minor: number;
     tips_minor: number;
     voids_minor: number;
@@ -309,6 +310,8 @@ type Order = {
   subtotal_minor: number;
   tax_minor: number;
   total_minor: number;
+  levy_minor: number;
+  levy_bps: number;
   table_id: string | null;
   notes: string | null;
   discount_minor: number;
@@ -344,6 +347,7 @@ type VenueSettings = {
   tip_enabled: boolean;
   tip_threshold_minor: number;
   tip_percent: number;
+  catering_levy_bps: number;
   update_auto: boolean;
   update_window_start: string;
   update_window_end: string;
@@ -410,6 +414,7 @@ type Room = {
   id: string;
   room_type_id: string;
   room_type_name: string;
+  description: string | null;
   number: string;
   floor: string | null;
   status: string;
@@ -417,6 +422,10 @@ type Room = {
   base_rate_minor: number;
   capacity: number;
   beds: string;
+  has_kitchen: boolean;
+  has_bathroom: boolean;
+  has_wifi: boolean;
+  has_tv: boolean;
 };
 
 type BookingChannel = {
@@ -1665,6 +1674,8 @@ function OrderBuilder({
         (existingOrder?.subtotal_minor ?? 0) + newTotals.subtotalMinor,
       tax_minor: (existingOrder?.tax_minor ?? 0) + newTotals.taxMinor,
       total_minor: (existingOrder?.total_minor ?? 0) + newTotals.totalMinor,
+      levy_minor: existingOrder?.levy_minor ?? 0,
+      levy_bps: existingOrder?.levy_bps ?? 0,
       table_id: table.id,
       notes:
         (existingOrder ? orderNote : notes).trim() ||
@@ -3386,6 +3397,8 @@ function BillView({
   const [order, setOrder] = useState<Order | null>(null);
   const [discountPercent, setDiscountPercent] = useState(0);
   const [tipMajor, setTipMajor] = useState("0");
+  const [tipEnabled, setTipEnabled] = useState(false);
+  const [levyBps, setLevyBps] = useState(0);
   const [splitCount, setSplitCount] = useState(1);
   const [splitMode, setSplitMode] = useState<"even" | "seat" | "item">(
     "even",
@@ -3415,24 +3428,32 @@ function BillView({
     async function load() {
       try {
         const canReadReport = ["owner", "manager", "cashier"].includes(role);
-        const [ordersResponse, jobsResponse, paymentsResponse, reportResponse] =
-          await Promise.all([
-            apiFetch(`/api/orders?venue_id=${encodeURIComponent(venueId)}`, {
-              credentials: "same-origin",
-            }),
-            apiFetch(`/api/print/jobs?venue_id=${encodeURIComponent(venueId)}`, {
-              credentials: "same-origin",
-            }),
-            apiFetch(`/api/payments?venue_id=${encodeURIComponent(venueId)}`, {
-              credentials: "same-origin",
-            }),
-            canReadReport
-              ? apiFetch(
-                  `/api/payments/reconciliation?venue_id=${encodeURIComponent(venueId)}`,
-                  { credentials: "same-origin" },
-                )
-              : Promise.resolve(null),
-          ]);
+        const [
+          ordersResponse,
+          jobsResponse,
+          paymentsResponse,
+          reportResponse,
+          settingsResponse,
+        ] = await Promise.all([
+          apiFetch(`/api/orders?venue_id=${encodeURIComponent(venueId)}`, {
+            credentials: "same-origin",
+          }),
+          apiFetch(`/api/print/jobs?venue_id=${encodeURIComponent(venueId)}`, {
+            credentials: "same-origin",
+          }),
+          apiFetch(`/api/payments?venue_id=${encodeURIComponent(venueId)}`, {
+            credentials: "same-origin",
+          }),
+          canReadReport
+            ? apiFetch(
+                `/api/payments/reconciliation?venue_id=${encodeURIComponent(venueId)}`,
+                { credentials: "same-origin" },
+              )
+            : Promise.resolve(null),
+          apiFetch(`/api/settings?venue_id=${encodeURIComponent(venueId)}`, {
+            credentials: "same-origin",
+          }),
+        ]);
         if (
           !ordersResponse.ok ||
           !jobsResponse.ok ||
@@ -3447,6 +3468,11 @@ function BillView({
         const reportRows = reportResponse
           ? ((await reportResponse.json()) as ReconciliationRow[])
           : [];
+        if (settingsResponse.ok) {
+          const settings = (await settingsResponse.json()) as VenueSettings;
+          setTipEnabled(settings.tip_enabled);
+          setLevyBps(settings.catering_levy_bps);
+        }
         if (cancelled) return;
         setOrders(
           data.filter(
@@ -3508,10 +3534,11 @@ function BillView({
       {
         discountMinor: order.discount_minor,
         discountPercent,
-        tipMinor: toMinor(Number(tipMajor) || 0),
+        tipMinor: tipEnabled ? toMinor(Number(tipMajor) || 0) : 0,
+        levyBps,
       },
     );
-  }, [order, discountPercent, tipMajor]);
+  }, [order, discountPercent, tipMajor, tipEnabled, levyBps]);
 
   const orderPayments = useMemo(
     () => payments.filter((payment) => payment.order_id === order?.id),
@@ -3573,7 +3600,7 @@ function BillView({
       body: {
         order_id: order.id,
         discount_percent: discountPercent,
-        tip_minor: toMinor(Number(tipMajor) || 0),
+        tip_minor: tipEnabled ? toMinor(Number(tipMajor) || 0) : 0,
         kick_drawer: kickDrawer,
         idempotency_key: crypto.randomUUID(),
       },
@@ -3649,7 +3676,9 @@ function BillView({
       method: payMethod,
       amount_minor: amountMinor,
       tip_minor:
-        orderPayments.length === 0 ? toMinor(Number(tipMajor) || 0) : 0,
+        tipEnabled && orderPayments.length === 0
+          ? toMinor(Number(tipMajor) || 0)
+          : 0,
       idempotency_key: crypto.randomUUID(),
     };
     if (payMethod === "mpesa_manual") {
@@ -3733,7 +3762,8 @@ function BillView({
     const parts = splitBillByGroups(groups, {
       discountMinor: order.discount_minor,
       discountPercent,
-      tipMinor: toMinor(Number(tipMajor) || 0),
+      tipMinor: tipEnabled ? toMinor(Number(tipMajor) || 0) : 0,
+      levyBps,
     });
 
     return parts.map((part, index) => ({
@@ -3741,7 +3771,16 @@ function BillView({
       label: groups[index]?.label ?? part.key,
       amountMinor: part.payableMinor,
     }));
-  }, [order, bill, splitMode, splitCount, discountPercent, tipMajor]);
+  }, [
+    order,
+    bill,
+    splitMode,
+    splitCount,
+    discountPercent,
+    tipMajor,
+    tipEnabled,
+    levyBps,
+  ]);
   const canVoid = role === "owner" || role === "manager";
 
   return (
@@ -3751,7 +3790,7 @@ function BillView({
           <span className="eyebrow">Billing</span>
           <h1>Bill</h1>
           <p className="muted">
-            Apply discounts and tips, split the bill and queue a receipt.
+            Apply discounts, split the bill and queue a receipt.
           </p>
         </div>
         <select
@@ -3797,16 +3836,18 @@ function BillView({
                   }
                 />
               </label>
-              <label>
-                <span>Tip (KES, first payment)</span>
-                <input
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  value={tipMajor}
-                  onChange={(event) => setTipMajor(event.target.value)}
-                />
-              </label>
+              {tipEnabled ? (
+                <label>
+                  <span>Tip (KES, first payment)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    value={tipMajor}
+                    onChange={(event) => setTipMajor(event.target.value)}
+                  />
+                </label>
+              ) : null}
               <label>
                 <span>Split by</span>
                 <select
@@ -3869,10 +3910,18 @@ function BillView({
                 <span>VAT</span>
                 <span>{money(bill.taxMinor)}</span>
               </div>
-              <div>
-                <span>Tip</span>
-                <span>{money(bill.tipMinor)}</span>
-              </div>
+              {levyBps > 0 ? (
+                <div>
+                  <span>Catering levy ({levyBps / 100}%)</span>
+                  <span>{money(bill.levyMinor)}</span>
+                </div>
+              ) : null}
+              {tipEnabled ? (
+                <div>
+                  <span>Tip</span>
+                  <span>{money(bill.tipMinor)}</span>
+                </div>
+              ) : null}
               <div className="cart-total">
                 <span>Payable</span>
                 <strong>{money(bill.payableMinor)}</strong>
@@ -4816,12 +4865,26 @@ function ShiftsView({
         <section className="card bill-card shift-report">
           <header className="area-head">
             <h2>Z-report</h2>
-            <a
-              className="theme-button"
-              href={`/api/shifts/${report.shift.id}/export`}
-            >
-              Export CSV
-            </a>
+            <span className="export-links">
+              <a
+                className="theme-button"
+                href={`/api/shifts/${report.shift.id}/export?format=csv`}
+              >
+                CSV
+              </a>
+              <a
+                className="theme-button"
+                href={`/api/shifts/${report.shift.id}/export?format=xlsx`}
+              >
+                XLSX
+              </a>
+              <a
+                className="theme-button"
+                href={`/api/shifts/${report.shift.id}/export?format=pdf`}
+              >
+                PDF
+              </a>
+            </span>
           </header>
           {report.shift.clock_in_notes ? (
             <p className="muted">Clock-in note: {report.shift.clock_in_notes}</p>
@@ -4899,12 +4962,14 @@ function StockView({
   const [unit, setUnit] = useState("pcs");
   const [quantity, setQuantity] = useState("0");
   const [parLevel, setParLevel] = useState("0");
+  const [cost, setCost] = useState("0");
   const [recipeMenuId, setRecipeMenuId] = useState("");
   const [recipeStockId, setRecipeStockId] = useState("");
   const [recipeQuantity, setRecipeQuantity] = useState("1");
-  const [adjustQuantity, setAdjustQuantity] = useState("0");
-  const [adjustReason, setAdjustReason] = useState("");
-  const [countQuantity, setCountQuantity] = useState("0");
+  const [activeStockId, setActiveStockId] = useState("");
+  const [stockAction, setStockAction] = useState<"adjust" | "count">("adjust");
+  const [stockAmount, setStockAmount] = useState("0");
+  const [stockReason, setStockReason] = useState("");
   const [supplierName, setSupplierName] = useState("");
   const [notice, setNotice] = useState("");
   const canEdit = role === "owner" || role === "manager";
@@ -4968,10 +5033,14 @@ function StockView({
         unit,
         quantity: Math.max(0, Math.round(Number(quantity) || 0)),
         par_level: Math.max(0, Math.round(Number(parLevel) || 0)),
+        cost_minor: Math.max(0, toMinor(Number(cost) || 0)),
       },
     });
     setNotice("Stock item queued.");
     setName("");
+    setQuantity("0");
+    setParLevel("0");
+    setCost("0");
     void flushOutbox();
   }
 
@@ -4985,30 +5054,49 @@ function StockView({
         quantity: Math.max(1, Math.round(Number(recipeQuantity) || 1)),
       },
     });
-    setNotice("Recipe queued.");
+    setNotice("Recipe link queued.");
     void flushOutbox();
   }
 
-  function adjust(item: StockItem, mode: "adjust" | "count") {
-    if (adjustReason.trim().length < 3) {
-      setNotice("Enter a reason of at least 3 characters before adjusting.");
+  async function removeRecipe(recipe: Recipe) {
+    if (!window.confirm("Remove this recipe link?")) return;
+    try {
+      await request(`/api/recipes/${recipe.id}`, { method: "DELETE" });
+      setNotice("Recipe link removed.");
+      await refresh();
+    } catch {
+      setNotice("Could not remove the recipe link.");
+    }
+  }
+
+  function startStockAction(item: StockItem, action: "adjust" | "count") {
+    setActiveStockId(item.id);
+    setStockAction(action);
+    setStockAmount(action === "count" ? String(item.quantity) : "0");
+    setStockReason("");
+  }
+
+  function submitStockAction(item: StockItem) {
+    if (stockReason.trim().length < 3) {
+      setNotice("Add a reason of at least 3 characters.");
       return;
     }
     enqueueOutbox({
-      url: `/api/stock/${item.id}/${mode}`,
+      url: `/api/stock/${item.id}/${stockAction}`,
       body:
-        mode === "adjust"
+        stockAction === "adjust"
           ? {
-              quantity_delta: Math.round(Number(adjustQuantity) || 0),
-              reason: adjustReason.trim(),
+              quantity_delta: Math.round(Number(stockAmount) || 0),
+              reason: stockReason.trim(),
             }
           : {
-              counted_quantity: Math.max(0, Math.round(Number(countQuantity) || 0)),
-              reason: adjustReason.trim(),
+              counted_quantity: Math.max(0, Math.round(Number(stockAmount) || 0)),
+              reason: stockReason.trim(),
             },
     });
-    setNotice(`${mode} queued.`);
-    setAdjustReason("");
+    setNotice(`${stockAction === "adjust" ? "Adjustment" : "Count"} queued.`);
+    setActiveStockId("");
+    setStockReason("");
     void flushOutbox();
   }
 
@@ -5024,6 +5112,8 @@ function StockView({
   }
 
   const menuItems = menu?.categories.flatMap((category) => category.items) ?? [];
+  const stockById = new Map(items.map((item) => [item.id, item]));
+  const menuById = new Map(menuItems.map((item) => [item.id, item]));
 
   return (
     <div className="workspace">
@@ -5032,7 +5122,8 @@ function StockView({
           <span className="eyebrow">Inventory</span>
           <h1>Stock</h1>
           <p className="muted">
-            Depletion follows sales; counts and adjustments keep levels honest.
+            Recipes deduct stock on sales. Counts and adjustments keep the
+            numbers true.
           </p>
         </div>
         <span className="pill">
@@ -5045,11 +5136,51 @@ function StockView({
 
       {notice ? <div className="notice">{notice}</div> : null}
 
+      <section className="card bill-card stock-help">
+        <header className="area-head">
+          <h2>How stock works</h2>
+          <span>3 steps</span>
+        </header>
+        <div className="split-list">
+          <div>
+            <span>
+              Recipe
+              <small>
+                Links a menu item to the stock it uses. A sale deducts the
+                quantity automatically.
+              </small>
+            </span>
+          </div>
+          <div>
+            <span>
+              Count
+              <small>
+                A physical stock-take. Enter what you can see; the app records
+                the difference.
+              </small>
+            </span>
+          </div>
+          <div>
+            <span>
+              Adjust
+              <small>
+                Any other correction, such as a purchase, transfer or wastage.
+                Always add a reason.
+              </small>
+            </span>
+          </div>
+        </div>
+      </section>
+
       {canEdit ? (
         <section className="card bill-card">
+          <header className="area-head">
+            <h2>Add stock item</h2>
+            <span>owner / manager</span>
+          </header>
           <div className="bill-controls">
             <label>
-              <span>New item</span>
+              <span>Name</span>
               <input value={name} onChange={(event) => setName(event.target.value)} />
             </label>
             <label>
@@ -5057,7 +5188,7 @@ function StockView({
               <input value={unit} onChange={(event) => setUnit(event.target.value)} />
             </label>
             <label>
-              <span>Quantity</span>
+              <span>Opening quantity</span>
               <input
                 type="number"
                 value={quantity}
@@ -5070,6 +5201,16 @@ function StockView({
                 type="number"
                 value={parLevel}
                 onChange={(event) => setParLevel(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Unit cost (KES)</span>
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                value={cost}
+                onChange={(event) => setCost(event.target.value)}
               />
             </label>
             <button className="btn-primary" type="button" onClick={createItem}>
@@ -5091,10 +5232,62 @@ function StockView({
                 <span>
                   {item.name}
                   <small>
-                    {item.quantity} {item.unit} · par {item.par_level}
+                    {item.quantity} {item.unit} · par {item.par_level} ·{" "}
+                    {money(item.cost_minor)}
                   </small>
                 </span>
-                <strong>{money(item.cost_minor)}</strong>
+                {canEdit ? (
+                  activeStockId === item.id ? (
+                    <div className="stock-inline-form">
+                      <input
+                        type="number"
+                        value={stockAmount}
+                        onChange={(event) => setStockAmount(event.target.value)}
+                        placeholder={
+                          stockAction === "adjust" ? "Delta" : "Counted"
+                        }
+                      />
+                      <input
+                        value={stockReason}
+                        onChange={(event) => setStockReason(event.target.value)}
+                        placeholder="Reason"
+                      />
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => submitStockAction(item)}
+                      >
+                        Save
+                      </button>
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => setActiveStockId("")}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="stock-row-actions">
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => startStockAction(item, "adjust")}
+                      >
+                        Adjust
+                      </button>
+                      <button
+                        className="theme-button"
+                        type="button"
+                        onClick={() => startStockAction(item, "count")}
+                      >
+                        Count
+                      </button>
+                    </div>
+                  )
+                ) : (
+                  <strong>{item.quantity}</strong>
+                )}
               </div>
             ))}
           </div>
@@ -5126,9 +5319,14 @@ function StockView({
       {canEdit ? (
         <section className="card bill-card stock-tools">
           <header className="area-head">
-            <h2>Recipes and counts</h2>
-            <span>manager</span>
+            <h2>Recipes</h2>
+            <span>{recipes.length} links</span>
           </header>
+          <p className="muted">
+            A recipe tells the app what one sale uses. For example, one Chips
+            Chicken might use 300 g chicken and 250 g potatoes. Link each menu
+            item to every stock item it consumes.
+          </p>
           <div className="bill-controls">
             <label>
               <span>Menu item</span>
@@ -5153,7 +5351,7 @@ function StockView({
                 <option value="">Choose stock</option>
                 {items.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.name}
+                    {item.name} ({item.unit})
                   </option>
                 ))}
               </select>
@@ -5162,6 +5360,7 @@ function StockView({
               <span>Qty per sale</span>
               <input
                 type="number"
+                min={1}
                 value={recipeQuantity}
                 onChange={(event) => setRecipeQuantity(event.target.value)}
               />
@@ -5170,68 +5369,34 @@ function StockView({
               Link recipe
             </button>
           </div>
-          <div className="bill-controls">
-            <label>
-              <span>Adjust / count</span>
-              <select
-                value={recipeStockId}
-                onChange={(event) => setRecipeStockId(event.target.value)}
-              >
-                <option value="">Choose stock</option>
-                {items.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>Delta</span>
-              <input
-                type="number"
-                value={adjustQuantity}
-                onChange={(event) => setAdjustQuantity(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Counted</span>
-              <input
-                type="number"
-                value={countQuantity}
-                onChange={(event) => setCountQuantity(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Reason</span>
-              <input
-                value={adjustReason}
-                onChange={(event) => setAdjustReason(event.target.value)}
-              />
-            </label>
-            <button
-              className="theme-button"
-              type="button"
-              onClick={() =>
-                items
-                  .filter((item) => item.id === recipeStockId)
-                  .forEach((item) => adjust(item, "adjust"))
-              }
-            >
-              Adjust
-            </button>
-            <button
-              className="theme-button"
-              type="button"
-              onClick={() =>
-                items
-                  .filter((item) => item.id === recipeStockId)
-                  .forEach((item) => adjust(item, "count"))
-              }
-            >
-              Count
-            </button>
+          <div className="split-list">
+            {recipes.length === 0 ? (
+              <p className="muted">No recipe links yet.</p>
+            ) : (
+              recipes.map((recipe) => {
+                const menuItem = menuById.get(recipe.menu_item_id);
+                const stock = stockById.get(recipe.stock_item_id);
+                return (
+                  <div key={recipe.id}>
+                    <span>
+                      {menuItem?.name ?? "Menu item"}
+                      <small>
+                        uses {recipe.quantity} {stock?.unit ?? ""}{" "}
+                        {stock?.name ?? "stock item"}
+                      </small>
+                    </span>
+                    <button
+                      className="theme-button"
+                      type="button"
+                      onClick={() => void removeRecipe(recipe)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                );
+              })
+            )}
           </div>
-          <p className="muted">{recipes.length} recipe links configured.</p>
         </section>
       ) : null}
 
@@ -5296,15 +5461,30 @@ function ReportsView({ venueId }: { venueId: string }) {
     void load();
   }, [venueId, from, to]);
 
-  const exportUrl = (section: string) => {
+  const exportUrl = (section: string, format = "csv") => {
     const params = new URLSearchParams({
       venue_id: venueId,
       from,
       to,
       section,
+      format,
     });
     return `/api/reports/export?${params.toString()}`;
   };
+
+  const exportLinks = (section: string) => (
+    <span className="export-links">
+      <a className="theme-button" href={exportUrl(section, "csv")}>
+        CSV
+      </a>
+      <a className="theme-button" href={exportUrl(section, "xlsx")}>
+        XLSX
+      </a>
+      <a className="theme-button" href={exportUrl(section, "pdf")}>
+        PDF
+      </a>
+    </span>
+  );
 
   return (
     <div className="workspace">
@@ -5352,12 +5532,17 @@ function ReportsView({ venueId }: { venueId: string }) {
             <section className="card report-card">
               <span className="eyebrow">Net</span>
               <strong>{money(report.summary.net_minor)}</strong>
-              <small>after VAT and discounts</small>
+              <small>after VAT, levy and discounts</small>
             </section>
             <section className="card report-card">
               <span className="eyebrow">VAT</span>
               <strong>{money(report.summary.tax_minor)}</strong>
               <small>collected</small>
+            </section>
+            <section className="card report-card">
+              <span className="eyebrow">Catering levy</span>
+              <strong>{money(report.summary.levy_minor)}</strong>
+              <small>added to sales</small>
             </section>
             <section className="card report-card">
               <span className="eyebrow">Captured</span>
@@ -5375,9 +5560,7 @@ function ReportsView({ venueId }: { venueId: string }) {
             <section className="card bill-card">
               <header className="area-head">
                 <h2>Top items</h2>
-                <a className="theme-button" href={exportUrl("items")}>
-                  Export CSV
-                </a>
+                {exportLinks("items")}
               </header>
               <div className="split-list">
                 {report.items.length === 0 ? (
@@ -5425,9 +5608,7 @@ function ReportsView({ venueId }: { venueId: string }) {
             <section className="card bill-card">
               <header className="area-head">
                 <h2>Staff performance</h2>
-                <a className="theme-button" href={exportUrl("staff")}>
-                  Export CSV
-                </a>
+                {exportLinks("staff")}
               </header>
               <div className="split-list">
                 {report.staff.map((row) => (
@@ -5445,9 +5626,7 @@ function ReportsView({ venueId }: { venueId: string }) {
             <section className="card bill-card">
               <header className="area-head">
                 <h2>VAT summary</h2>
-                <a className="theme-button" href={exportUrl("vat")}>
-                  Export CSV
-                </a>
+                {exportLinks("vat")}
               </header>
               <div className="split-list">
                 {report.vat.map((row) => (
@@ -5811,6 +5990,7 @@ function MenuView({ venueId, role }: { venueId: string; role: Role }) {
   const [price, setPrice] = useState("0");
   const [course, setCourse] = useState<Course>("main");
   const [stationId, setStationId] = useState("");
+  const [vatApplicable, setVatApplicable] = useState(true);
   const [editingItemId, setEditingItemId] = useState("");
   const [editName, setEditName] = useState("");
   const [editPrice, setEditPrice] = useState("0");
@@ -5818,11 +5998,12 @@ function MenuView({ venueId, role }: { venueId: string; role: Role }) {
   const [editStation, setEditStation] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editAvailable, setEditAvailable] = useState(true);
+  const [editVatApplicable, setEditVatApplicable] = useState(true);
   const [editingCategoryId, setEditingCategoryId] = useState("");
   const [editCategoryName, setEditCategoryName] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const canEdit = role === "owner";
+  const canEdit = role === "owner" || role === "manager";
 
   async function refresh() {
     try {
@@ -5916,7 +6097,7 @@ function MenuView({ venueId, role }: { venueId: string; role: Role }) {
           category_id: categoryId,
           name: name.trim(),
           price_minor: toMinor(Number(price)),
-          tax_rate: 16,
+          tax_rate: vatApplicable ? 16 : 0,
           course,
           ...(stationId ? { station_id: stationId } : {}),
           is_available: true,
@@ -5943,6 +6124,7 @@ function MenuView({ venueId, role }: { venueId: string; role: Role }) {
     setEditStation(item.station_id ?? "");
     setEditDescription(item.description ?? "");
     setEditAvailable(item.is_available);
+    setEditVatApplicable(item.tax_rate > 0);
   }
 
   async function saveItem(item: MenuItem) {
@@ -5959,6 +6141,7 @@ function MenuView({ venueId, role }: { venueId: string; role: Role }) {
           station_id: editStation || null,
           description: editDescription.trim() || null,
           is_available: editAvailable,
+          tax_rate: editVatApplicable ? 16 : 0,
         }),
       });
       setEditingItemId("");
@@ -5999,8 +6182,8 @@ function MenuView({ venueId, role }: { venueId: string; role: Role }) {
           <span className="eyebrow">Catalog</span>
           <h1>Menu</h1>
           <p className="muted">
-            Browse the menu. Owners manage categories, items and the station
-            each item is sent to.
+            Browse the menu. Owners and managers manage categories, items,
+            VAT and the station each item is sent to.
           </p>
         </div>
       </header>
@@ -6153,6 +6336,14 @@ function MenuView({ venueId, role }: { venueId: string; role: Role }) {
                   ))}
                 </select>
               </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={vatApplicable}
+                  onChange={(event) => setVatApplicable(event.target.checked)}
+                />
+                <span>VAT applies</span>
+              </label>
               <button
                 className="btn-primary"
                 type="button"
@@ -6248,6 +6439,16 @@ function MenuView({ venueId, role }: { venueId: string; role: Role }) {
                       <label className="checkbox-row">
                         <input
                           type="checkbox"
+                          checked={editVatApplicable}
+                          onChange={(event) =>
+                            setEditVatApplicable(event.target.checked)
+                          }
+                        />
+                        <span>VAT applies</span>
+                      </label>
+                      <label className="checkbox-row">
+                        <input
+                          type="checkbox"
                           checked={editAvailable}
                           onChange={(event) =>
                             setEditAvailable(event.target.checked)
@@ -6280,6 +6481,7 @@ function MenuView({ venueId, role }: { venueId: string; role: Role }) {
                         {COURSE_LABELS[item.course]} ·{" "}
                         {stations.find((entry) => entry.id === item.station_id)
                           ?.name ?? "Unassigned"}
+                        {item.tax_rate > 0 ? " · VAT" : " · no VAT"}
                         {item.modifier_groups.length
                           ? ` · ${item.modifier_groups.length} option groups`
                           : ""}
@@ -6363,6 +6565,22 @@ const ROOM_TRANSITIONS: Record<string, string[]> = {
   occupied: [],
 };
 
+function roomAmenityText(room: {
+  has_kitchen: boolean;
+  has_bathroom: boolean;
+  has_wifi: boolean;
+  has_tv: boolean;
+}): string {
+  return [
+    room.has_kitchen ? "Kitchenette" : null,
+    room.has_bathroom ? "Bathroom" : null,
+    room.has_wifi ? "Wi-Fi" : null,
+    room.has_tv ? "TV" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -6379,7 +6597,9 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
+  const [editingTypeId, setEditingTypeId] = useState("");
   const [typeName, setTypeName] = useState("");
+  const [typeDescription, setTypeDescription] = useState("");
   const [typeRate, setTypeRate] = useState("0");
   const [typeCapacity, setTypeCapacity] = useState("1");
   const [typeBeds, setTypeBeds] = useState("1 bed");
@@ -6553,23 +6773,41 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
   async function createRoomType() {
     if (!typeName.trim()) return;
     setError("");
+    const body = {
+      name: typeName.trim(),
+      description: typeDescription.trim() || undefined,
+      base_rate_minor: toMinor(Number(typeRate) || 0),
+      capacity: Math.max(1, Number(typeCapacity) || 1),
+      beds: typeBeds.trim() || "1 bed",
+      has_kitchen: typeKitchen,
+      has_bathroom: typeBathroom,
+      has_wifi: typeWifi,
+      has_tv: typeTv,
+    };
     try {
-      await request("/api/room-types", {
-        method: "POST",
-        body: JSON.stringify({
-          venue_id: venueId,
-          name: typeName.trim(),
-          base_rate_minor: toMinor(Number(typeRate) || 0),
-          capacity: Number(typeCapacity) || 1,
-          beds: typeBeds.trim() || "1 bed",
-          has_kitchen: typeKitchen,
-          has_bathroom: typeBathroom,
-          has_wifi: typeWifi,
-          has_tv: typeTv,
-        }),
-      });
+      if (editingTypeId) {
+        await request(`/api/room-types/${editingTypeId}`, {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        });
+        setNotice("Room type updated.");
+        setEditingTypeId("");
+      } else {
+        await request("/api/room-types", {
+          method: "POST",
+          body: JSON.stringify({ venue_id: venueId, ...body }),
+        });
+        setNotice("Room type added.");
+      }
       setTypeName("");
-      setNotice("Room type added.");
+      setTypeDescription("");
+      setTypeRate("0");
+      setTypeCapacity("1");
+      setTypeBeds("1 bed");
+      setTypeKitchen(false);
+      setTypeBathroom(true);
+      setTypeWifi(false);
+      setTypeTv(false);
       await refresh();
     } catch (cause) {
       setError(
@@ -6580,11 +6818,38 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
     }
   }
 
+  function editRoomType(type: RoomType) {
+    setEditingTypeId(type.id);
+    setTypeName(type.name);
+    setTypeDescription(type.description ?? "");
+    setTypeRate((type.base_rate_minor / 100).toFixed(2));
+    setTypeCapacity(String(type.capacity));
+    setTypeBeds(type.beds);
+    setTypeKitchen(type.has_kitchen);
+    setTypeBathroom(type.has_bathroom);
+    setTypeWifi(type.has_wifi);
+    setTypeTv(type.has_tv);
+  }
+
+  function clearRoomTypeEdit() {
+    setEditingTypeId("");
+    setTypeName("");
+    setTypeDescription("");
+    setTypeRate("0");
+    setTypeCapacity("1");
+    setTypeBeds("1 bed");
+    setTypeKitchen(false);
+    setTypeBathroom(true);
+    setTypeWifi(false);
+    setTypeTv(false);
+  }
+
   async function removeRoomType(type: RoomType) {
     if (!window.confirm(`Delete room type "${type.name}"?`)) return;
     setError("");
     try {
       await request(`/api/room-types/${type.id}`, { method: "DELETE" });
+      if (editingTypeId === type.id) clearRoomTypeEdit();
       setNotice("Room type removed.");
       await refresh();
     } catch (cause) {
@@ -7175,6 +7440,14 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
                   />
                 </label>
                 <label>
+                  <span>Description / amenities</span>
+                  <input
+                    value={typeDescription}
+                    onChange={(event) => setTypeDescription(event.target.value)}
+                    placeholder="Wi-Fi, bathroom, kitchenette..."
+                  />
+                </label>
+                <label>
                   <span>Nightly rate (KES)</span>
                   <input
                     type="number"
@@ -7239,15 +7512,36 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
                   disabled={!typeName.trim()}
                   onClick={() => void createRoomType()}
                 >
-                  Add room type
+                  {editingTypeId ? "Save room type" : "Add room type"}
                 </button>
+                {editingTypeId ? (
+                  <button
+                    className="theme-button"
+                    type="button"
+                    onClick={clearRoomTypeEdit}
+                  >
+                    Cancel
+                  </button>
+                ) : null}
               </div>
               <div className="category-admin-list">
                 {roomTypes.map((type) => (
                   <div key={type.id}>
                     <span>
                       {type.name} · {money(type.base_rate_minor)} · {type.beds}
+                      <small>
+                        {[type.description, roomAmenityText(type)]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
                     </span>
+                    <button
+                      className="theme-button"
+                      type="button"
+                      onClick={() => editRoomType(type)}
+                    >
+                      Edit
+                    </button>
                     <button
                       className="theme-button"
                       type="button"
@@ -7438,6 +7732,10 @@ function RoomsView({ venueId, role }: { venueId: string; role: Role }) {
                     <span>Sleeps {room.capacity}</span>
                     <span>{money(room.base_rate_minor)}/night</span>
                   </div>
+                  {room.description ? (
+                    <small className="muted">{room.description}</small>
+                  ) : null}
+                  <small className="muted">{roomAmenityText(room)}</small>
                   {booking ? (
                     <div className="room-guest">
                       <span>
@@ -8516,12 +8814,15 @@ function SettingsView({
   const [tableName, setTableName] = useState("");
   const [seats, setSeats] = useState("2");
   const [areaName, setAreaName] = useState("");
+  const [editingAreaId, setEditingAreaId] = useState("");
+  const [editAreaName, setEditAreaName] = useState("");
   const [editingTableId, setEditingTableId] = useState("");
   const [editName, setEditName] = useState("");
   const [editSeats, setEditSeats] = useState("2");
   const [tipEnabled, setTipEnabled] = useState(false);
   const [tipThreshold, setTipThreshold] = useState("0");
   const [tipPercent, setTipPercent] = useState("0");
+  const [levyPercent, setLevyPercent] = useState("0");
   const [reservationDeposit, setReservationDeposit] = useState("1000");
   const [reservationPenalty, setReservationPenalty] = useState("50");
   const [bookingDeposit, setBookingDeposit] = useState("1000");
@@ -8653,6 +8954,7 @@ function SettingsView({
       setTipEnabled(settingsResult.value.tip_enabled);
       setTipThreshold(String(settingsResult.value.tip_threshold_minor / 100));
       setTipPercent(String(settingsResult.value.tip_percent));
+      setLevyPercent(String(settingsResult.value.catering_levy_bps / 100));
       setReservationDeposit(
         String(settingsResult.value.reservation_min_deposit_minor / 100),
       );
@@ -8719,6 +9021,44 @@ function SettingsView({
     } catch (cause) {
       setError(
         cause instanceof Error ? `Area failed: ${cause.message}` : "Area failed.",
+      );
+    }
+  }
+
+  async function renameArea(area: FloorArea) {
+    if (!editAreaName.trim()) return;
+    setError("");
+    try {
+      await request(`/api/floor/areas/${area.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: editAreaName.trim() }),
+      });
+      setEditingAreaId("");
+      setNotice(`${area.name} updated.`);
+      await refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `Area failed: ${cause.message}`
+          : "Area failed.",
+      );
+    }
+  }
+
+  async function removeArea(area: FloorArea) {
+    if (area.tables.length) return;
+    if (!window.confirm(`Delete area "${area.name}"?`)) return;
+    setError("");
+    try {
+      await request(`/api/floor/areas/${area.id}`, { method: "DELETE" });
+      if (areaId === area.id) setAreaId("");
+      setNotice(`${area.name} removed.`);
+      await refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `Area failed: ${cause.message}`
+          : "Area failed.",
       );
     }
   }
@@ -8879,6 +9219,30 @@ function SettingsView({
         cause instanceof Error
           ? `Tip setting failed: ${cause.message}`
           : "Tip setting failed.",
+      );
+    }
+  }
+
+  async function saveLevy() {
+    setError("");
+    try {
+      const updated = await request<VenueSettings>("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          venue_id: venueId,
+          catering_levy_bps: Math.round(
+            Math.max(0, Math.min(100, Number(levyPercent) || 0)) * 100,
+          ),
+        }),
+      });
+      setSettings(updated);
+      setLevyPercent(String(updated.catering_levy_bps / 100));
+      setNotice("Catering levy saved.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `Catering levy failed: ${cause.message}`
+          : "Catering levy failed.",
       );
     }
   }
@@ -9295,6 +9659,37 @@ function SettingsView({
               </p>
             </section>
 
+            <section className="card bill-card">
+              <header className="area-head">
+                <h2>Catering levy</h2>
+                <span>{levyPercent === "0" ? "off" : `${levyPercent}%`}</span>
+              </header>
+              <div className="bill-controls">
+                <label>
+                  <span>Levy percent (%)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={0.01}
+                    value={levyPercent}
+                    onChange={(event) => setLevyPercent(event.target.value)}
+                  />
+                </label>
+                <button
+                  className="btn-primary"
+                  type="button"
+                  onClick={() => void saveLevy()}
+                >
+                  Save levy
+                </button>
+              </div>
+              <p className="muted">
+                The levy is added to every sale after discounts, across all
+                products. Set it to 0 to switch it off.
+              </p>
+            </section>
+
           <section className="card bill-card">
             <header className="area-head">
               <h2>Deposits & cancellations</h2>
@@ -9507,6 +9902,66 @@ function SettingsView({
                 >
                   Add area
                 </button>
+              </div>
+              <div className="category-admin-list">
+                {(floor?.areas ?? []).map((area) => (
+                  <div key={area.id}>
+                    {editingAreaId === area.id ? (
+                      <>
+                        <input
+                          value={editAreaName}
+                          onChange={(event) =>
+                            setEditAreaName(event.target.value)
+                          }
+                        />
+                        <button
+                          className="theme-button"
+                          type="button"
+                          disabled={!editAreaName.trim()}
+                          onClick={() => void renameArea(area)}
+                        >
+                          Save
+                        </button>
+                        <button
+                          className="theme-button"
+                          type="button"
+                          onClick={() => setEditingAreaId("")}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span>
+                          {area.name} · {area.tables.length} tables
+                        </span>
+                        <button
+                          className="theme-button"
+                          type="button"
+                          onClick={() => {
+                            setEditingAreaId(area.id);
+                            setEditAreaName(area.name);
+                          }}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          className="theme-button"
+                          type="button"
+                          disabled={area.tables.length > 0}
+                          title={
+                            area.tables.length
+                              ? "Remove the tables in this area first"
+                              : undefined
+                          }
+                          onClick={() => void removeArea(area)}
+                        >
+                          Remove
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ))}
               </div>
             </section>
           </div>
